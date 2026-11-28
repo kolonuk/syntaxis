@@ -35,3 +35,19 @@ CHROME_PATH=$(node -e "console.log(require('@playwright/test').chromium.executab
 The unreachable `DOCKER_HOST` matters on a machine that already runs Syntaxis: a second server would otherwise tidy away the first one's sandboxes.
 
 Serious or critical accessibility problems fail the build. Interactive controls need names, form fields labels, and colours must pass contrast in both themes.
+
+## The session screen
+
+The session screen needs a model and a working gVisor sandbox, so `web/e2e/session.spec.ts` runs only with `E2E_MODEL_URL`, the address of the stand-in model server (`node e2e/stand-in-model.mjs`) as the Syntaxis server sees it. CI runs it in the install job. On a development machine run it in a VM, never against the machine's own Docker: `test/vm/vm.sh browser-test.sh` (see `test/vm/README.md`).
+
+## Checklist for a new or changed screen
+
+Add the screen to a Playwright spec (`web/e2e/screens.spec.ts`, or `session.spec.ts` for the session screen) so axe scans it, in light and dark and at desktop (1280) and phone (390) widths, then check by hand:
+
+1. **Contrast.** Text and controls pass in both themes; state is never shown by colour alone.
+2. **Focus order.** Tab goes through the screen in reading order; a dialog takes focus when it opens, keeps it inside, and returns it when it closes.
+3. **Labels.** Every control has a visible label or an `aria-label`; icon buttons have a name; a table or log region that scrolls can be focused (`tabIndex={0}`) and has a name.
+4. **Keyboard.** Everything works without a mouse: buttons and links by Enter or Space, menus and lists by the arrow keys, a drag handle by the arrow keys, Escape closes a dialog or menu.
+5. **Screen-reader text.** A status that changes (progress, a finished run, an error) is in a `role="status"` or `aria-live` region; decorative marks are `aria-hidden`; a mark that carries meaning has text for screen readers (`sr-only`).
+6. **Width.** The page is never wider than the window; a wide table scrolls inside its own box.
+7. **Live behaviour.** While something runs, the screen shows progress; leaving the screen and coming back, or reloading, shows the same state; the layout does not jump.

@@ -272,3 +272,41 @@ func TestCPUTimeAllowance(t *testing.T) {
 		t.Fatalf("%+v", m.CPUSeconds)
 	}
 }
+
+func TestTheDailyUploadTotalIsEnforcedAndResetsAtMidnight(t *testing.T) {
+	f := newFx(t)
+	f.def.UploadMBDaily = 2
+	mib := int64(1 << 20)
+	if err := f.s.CheckUpload(ctx, f.u, mib); err != nil {
+		t.Fatalf("within the total: %v", err)
+	}
+	_ = f.s.RecordUpload(ctx, f.u.ID, mib+mib/2)
+	var ex *ExhaustedError
+	if err := f.s.CheckUpload(ctx, f.u, mib); !errors.As(err, &ex) || ex.Kind != KindUploads {
+		t.Fatalf("past the total: %v", err)
+	}
+	if !strings.Contains(ex.Error(), "upload total") {
+		t.Fatalf("the message does not say what ran out: %v", ex)
+	}
+	if err := f.s.CheckUpload(ctx, f.u, mib/4); err != nil {
+		t.Fatalf("a small file still fits: %v", err)
+	}
+	m, _ := f.s.Meters(ctx, f.u)
+	if m.UploadBytes.Used != mib+mib/2 || m.UploadBytes.Limit != 2*mib {
+		t.Fatalf("meter: %+v", m.UploadBytes)
+	}
+	// the next day starts again
+	f.now = f.now.Add(24 * time.Hour)
+	if err := f.s.CheckUpload(ctx, f.u, mib); err != nil {
+		t.Fatalf("after midnight: %v", err)
+	}
+	// a user's own total replaces the default, and -1 removes the limit
+	f.u.QuotaUploadMB = 1
+	if err := f.s.CheckUpload(ctx, f.u, 2*mib); err == nil {
+		t.Fatal("the user's own, smaller total was not applied")
+	}
+	f.u.QuotaUploadMB = -1
+	if err := f.s.CheckUpload(ctx, f.u, 100*mib); err != nil {
+		t.Fatalf("unlimited: %v", err)
+	}
+}

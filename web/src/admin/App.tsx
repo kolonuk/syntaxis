@@ -75,6 +75,8 @@ interface PolicyData {
   allowed_models?: string[];
   no_terminal?: boolean;
   no_cloud_tools?: boolean;
+  daily_upload_mb?: number;
+  no_uploads?: boolean;
 }
 interface NamedPolicy {
   id: number;
@@ -98,6 +100,8 @@ interface User {
   level?: string;
   group_id?: number;
   quota_cpu_minutes?: number;
+  quota_upload_mb?: number;
+  uploads_disabled?: boolean;
 }
 /** A finding the admin can act on in another tab: where, and what to call the button. */
 const FIX_TABS: Record<string, { tab: string; label: string }> = {
@@ -342,6 +346,8 @@ function EditUser({ u, onClose }: { u: User; onClose: () => void }) {
   const [level, setLevel] = useState(u.level ?? "user");
   const [group, setGroup] = useState(String(u.group_id ?? 0));
   const [cpu, setCpu] = useState(String(u.quota_cpu_minutes ?? 0));
+  const [uploadMB, setUploadMB] = useState(String(u.quota_upload_mb ?? 0));
+  const [uploadsOff, setUploadsOff] = useState(!!u.uploads_disabled);
   const groups = useLoad<NamedPolicy[]>("/groups");
   async function save() {
     try {
@@ -354,6 +360,8 @@ function EditUser({ u, onClose }: { u: User; onClose: () => void }) {
         level,
         group_id: Number(group),
         quota_cpu_minutes: Number(cpu),
+        quota_upload_mb: Number(uploadMB),
+        uploads_disabled: uploadsOff,
         allowed_models: models
           .split(",")
           .map((s) => s.trim())
@@ -417,6 +425,13 @@ function EditUser({ u, onClose }: { u: User; onClose: () => void }) {
         value={cpu}
         onChange={(e) => setCpu(e.target.value)}
       />
+      <Input
+        label="Daily upload total (MiB)"
+        placeholder="500"
+        hint="0 = from the group, level or instance setting; -1 = unlimited"
+        value={uploadMB}
+        onChange={(e) => setUploadMB(e.target.value)}
+      />
       <Select
         label="Egress policy"
         value={egress}
@@ -439,6 +454,11 @@ function EditUser({ u, onClose }: { u: User; onClose: () => void }) {
         label="Block the interactive terminal for this user"
         checked={terminalOff}
         onChange={setTerminalOff}
+      />
+      <Toggle
+        label="Block file uploads for this user"
+        checked={uploadsOff}
+        onChange={setUploadsOff}
       />
       <Toggle
         label="Disabled (revokes sessions and stops sandboxes)"
@@ -823,6 +843,13 @@ function SettingsTab() {
         onChange={(e) => setS({ ...s, upload_max_mb: e.target.value })}
       />
       <Input
+        label="Daily upload total per user (MiB)"
+        placeholder="500"
+        hint="0 = no total. A level, a group or a user can set their own."
+        value={s.upload_daily_mb ?? ""}
+        onChange={(e) => setS({ ...s, upload_daily_mb: e.target.value })}
+      />
+      <Input
         label="Kinds of file users may upload"
         placeholder="images,pdf,documents,text"
         hint="Any of: images, pdf, documents (docx, xlsx, pptx, odt, ods, odp), text (txt, md, csv, tsv, json, log). Every upload is also checked by content: programs, scripts, archives, macros, embedded files and encoded data are always refused."
@@ -855,6 +882,7 @@ function SettingsTab() {
                 "vision_models",
                 "uploads_enabled",
                 "upload_max_mb",
+                "upload_daily_mb",
                 "upload_kinds",
                 "user_providers",
               ];
@@ -963,6 +991,12 @@ function PolicyFields({
         value={num("cpu_minutes")}
         onChange={(e) => set("cpu_minutes", e.target.value)}
       />
+      <Input
+        label="Daily upload total (MiB)"
+        placeholder="500"
+        value={num("daily_upload_mb")}
+        onChange={(e) => set("daily_upload_mb", e.target.value)}
+      />
       <Select
         label="Egress policy"
         value={value.egress_mode ?? ""}
@@ -998,6 +1032,11 @@ function PolicyFields({
         label="No cloud tooling"
         checked={!!value.no_cloud_tools}
         onChange={(v) => onChange({ ...value, no_cloud_tools: v })}
+      />
+      <Toggle
+        label="No file uploads"
+        checked={!!value.no_uploads}
+        onChange={(v) => onChange({ ...value, no_uploads: v })}
       />
     </div>
   );

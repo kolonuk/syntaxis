@@ -313,6 +313,19 @@ func TestContainerOperationsOnlyOnSyntaxisContainers(t *testing.T) {
 	if code, _ := f.do("PUT", "/containers/"+helper+"/archive?path=/vol", nil); code == http.StatusForbidden {
 		t.Errorf("writing the resolver file through the helper was refused")
 	}
+
+	// a container that does not exist is "not found", as the daemon says, not "refused": a session
+	// restored from a backup remembers a sandbox of another machine and must be able to make a new one
+	gone := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	for _, c := range []struct{ method, path string }{
+		{"GET", "/containers/" + gone + "/json"},
+		{"POST", "/containers/" + gone + "/start"},
+		{"POST", "/containers/" + gone + "/exec"},
+	} {
+		if code, b := f.do(c.method, c.path, map[string]any{"Cmd": []string{"id"}}); code != http.StatusNotFound || strings.Contains(string(b), RefusalMarker) {
+			t.Errorf("%s %s for a container that does not exist: %d %s", c.method, c.path, code, b)
+		}
+	}
 }
 
 func TestVolumeAndNetworkRules(t *testing.T) {

@@ -76,6 +76,32 @@ async function signIn(base: string, email: string, password: string): Promise<Br
   }
 }
 
+/** Adds the stand-in model server (E2E_MODEL_URL) as a provider and enables its model. */
+async function registerStandIn(admin: APIRequestContext) {
+  const url = process.env.E2E_MODEL_URL;
+  if (!url) return;
+  // a VM that is used again already has the provider: the run then uses that one
+  const existing = (await api(admin, ADMIN_URL, "GET", "/providers")) as unknown as {
+    id: number;
+    name: string;
+  }[];
+  const have = existing.find((p) => p.name === "stand-in");
+  const added = have
+    ? { id: have.id }
+    : await api(admin, ADMIN_URL, "POST", "/providers", {
+        name: "stand-in",
+        kind: "ollama",
+        base_url: url,
+        concurrency: 1,
+      });
+  // attachments are off until an admin allows them; the session screen tests attach a file
+  await api(admin, ADMIN_URL, "PUT", "/settings", { uploads_enabled: "true" });
+  await api(admin, ADMIN_URL, "POST", `/providers/${added.id}/refresh`);
+  const models = (await api(admin, ADMIN_URL, "GET", "/models")) as unknown as { id: number }[];
+  for (const m of models)
+    await api(admin, ADMIN_URL, "POST", `/models/${m.id}/enabled`, { enabled: true });
+}
+
 /**
  * Makes a signed-in admin and a signed-in user for the screen tests. Passwords are random, used once and never written anywhere; the session cookies stay in memory. The admin comes from the
  * installer's single-use link (E2E_SETUP_TOKEN) or from a known password (E2E_ADMIN_PASSWORD, for an
@@ -99,10 +125,13 @@ export async function prepareSessions(): Promise<boolean> {
   const admin = await request.newContext({ baseURL: ADMIN_URL, storageState: adminState });
   csrfToken = "";
   await api(admin, ADMIN_URL, "GET", "/me");
+  const userEmail = `e2e-user-${randomBytes(4).toString("hex")}@example.com`;
+  process.env.E2E_USER_EMAIL = userEmail;
   const invite = await api(admin, ADMIN_URL, "POST", "/users", {
-    email: "e2e-user@example.com",
+    email: userEmail,
     name: "E2E User",
   });
+  await registerStandIn(admin);
   await admin.dispose();
   const userToken = new URL(invite.invite_url as string).searchParams.get("token") ?? "";
   const userPassword = `Ue2e-${randomBytes(9).toString("base64url")}-2!`;
@@ -110,8 +139,6 @@ export async function prepareSessions(): Promise<boolean> {
   csrfToken = "";
   await api(anon, BASE_URL, "POST", "/invite/accept", { token: userToken, password: userPassword });
   await anon.dispose();
-  process.env.E2E_USER_STATE = JSON.stringify(
-    await signIn(BASE_URL, "e2e-user@example.com", userPassword),
-  );
+  process.env.E2E_USER_STATE = JSON.stringify(await signIn(BASE_URL, userEmail, userPassword));
   return true;
 }

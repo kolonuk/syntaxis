@@ -26,6 +26,7 @@ type Defaults struct {
 	MaxParallelRequests int
 	SandboxSecondsDaily int64         // total sandbox time per day
 	CPUSecondsDaily     int64         // CPU time (core-seconds) per day; 0 = unlimited
+	UploadMBDaily       int64         // MiB of uploaded files per day; 0 = unlimited
 	MaxSessionWallClock time.Duration // 0 = none
 }
 
@@ -37,6 +38,7 @@ type Limits struct {
 	MaxParallelRequests        int
 	SandboxSecondsDaily        int64
 	CPUSecondsDaily            int64
+	UploadBytesDaily           int64
 	MaxSessionWallClock        time.Duration
 }
 
@@ -52,6 +54,7 @@ const (
 	KindSessions      Kind = "sessions"
 	KindSandboxTime   Kind = "sandbox_time"
 	KindCPUTime       Kind = "cpu_time"
+	KindUploads       Kind = "uploads"
 )
 
 // ExhaustedError is returned when a limit is reached.
@@ -78,6 +81,8 @@ func (e *ExhaustedError) Error() string {
 		return "Daily sandbox time used up. It resets at midnight UTC."
 	case KindCPUTime:
 		return "Daily compute time used up. It resets at midnight UTC."
+	case KindUploads:
+		return fmt.Sprintf("Daily upload total reached (%d of %d MiB). It resets at midnight UTC, or ask an admin to raise it.", e.Used>>20, e.Limit>>20)
 	}
 	return "quota exhausted"
 }
@@ -118,6 +123,7 @@ func (s *Service) Resolve(u *store.User) Limits {
 		MaxParallelRequests: d.MaxParallelRequests,
 		SandboxSecondsDaily: d.SandboxSecondsDaily,
 		CPUSecondsDaily:     cpuSeconds(u.QuotaCPUMinutes, d.CPUSecondsDaily),
+		UploadBytesDaily:    pick64(u.QuotaUploadMB, d.UploadMBDaily) << 20,
 		MaxSessionWallClock: d.MaxSessionWallClock,
 		MaxSessions:         d.MaxSessions,
 	}
@@ -140,8 +146,8 @@ type Meter struct {
 
 // Meters are the user's current usage meters.
 type Meters struct {
-	Daily, Monthly, SandboxSeconds, CPUSeconds Meter
-	DailyResetsAt, MonthlyResetsAt             time.Time
+	Daily, Monthly, SandboxSeconds, CPUSeconds, UploadBytes Meter
+	DailyResetsAt, MonthlyResetsAt                          time.Time
 }
 
 // Meters returns current usage against limits.
@@ -161,6 +167,7 @@ func (s *Service) Meters(ctx context.Context, u *store.User) (*Meters, error) {
 		Monthly:         Meter{m.TokensIn + m.TokensOut, l.MonthlyTokens},
 		SandboxSeconds:  Meter{d.SandboxSeconds, l.SandboxSecondsDaily},
 		CPUSeconds:      Meter{d.CPUSeconds, l.CPUSecondsDaily},
+		UploadBytes:     Meter{d.UploadBytes, l.UploadBytesDaily},
 		DailyResetsAt:   time.Date(now.Year(), now.Month(), now.Day()+1, 0, 0, 0, 0, time.UTC),
 		MonthlyResetsAt: time.Date(now.Year(), now.Month()+1, 1, 0, 0, 0, 0, time.UTC),
 	}, nil
@@ -245,6 +252,28 @@ func (s *Service) CheckSandboxStart(ctx context.Context, u *store.User, activeSe
 // RecordSandboxTime adds sandbox run time to today's usage.
 func (s *Service) RecordSandboxTime(ctx context.Context, userID int64, d time.Duration) error {
 	return s.Store.AddUsage(ctx, userID, s.day(), 0, 0, int64(d.Seconds()))
+}
+
+// CheckUpload refuses an upload of n bytes that would take the user past today's upload total.
+func (s *Service) CheckUpload(ctx context.Context, u *store.User, n int64) error {
+	l := s.Resolve(u)
+	if l.UploadBytesDaily <= 0 {
+		return nil
+	}
+	d, err := s.Store.GetUsage(ctx, u.ID, s.day())
+	if err != nil {
+		return err
+	}
+	if d.UploadBytes+n > l.UploadBytesDaily {
+		next := s.Now().UTC().AddDate(0, 0, 1)
+		return &ExhaustedError{Kind: KindUploads, Limit: l.UploadBytesDaily, Used: d.UploadBytes, ResetAt: time.Date(next.Year(), next.Month(), next.Day(), 0, 0, 0, 0, time.UTC)}
+	}
+	return nil
+}
+
+// RecordUpload adds an accepted upload to today's total.
+func (s *Service) RecordUpload(ctx context.Context, userID int64, n int64) error {
+	return s.Store.AddUploadBytes(ctx, userID, s.day(), n)
 }
 
 // RecordCPUTime adds CPU time used by a user's sandboxes to today's usage.

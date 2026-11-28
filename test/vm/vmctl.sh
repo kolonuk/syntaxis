@@ -46,6 +46,8 @@ usage: vmctl.sh <command> [args]
   start <vm> [--net=nat]          boot VM; default is isolated networking
   stop <vm>                       ACPI-style poweroff, then kill after a timeout
   ssh <vm> [command...]           shell (or run command) as user "tester"
+  forward <vm> <local>:<guest>... forward ports on this machine's loopback to ports in the VM
+                                  (runs until interrupted; put it in the background)
   put <vm> <local> <remote>       copy files into the VM
   get <vm> <remote> <local>       copy files out of the VM
   rebuild <vm>                    stop, recreate disk from current base, boot
@@ -431,6 +433,13 @@ case $cmd in
 	ssh) [ $# -ge 1 ] || die "usage: ssh <vm> [command...]"; vm=$1; shift; load_vm "$vm"
 		if [ $# -eq 0 ]; then exec ssh -t -i "$KEY" -p "$port" -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$VM/known_hosts" -o LogLevel=ERROR "$SSH_USER@127.0.0.1"; fi
 		"${SSH[@]}" "$@" ;;
+	forward) [ $# -ge 2 ] || die "usage: forward <vm> <local-port>:<guest-port>..."; vm=$1; shift; load_vm "$vm"
+		fw=()
+		for spec in "$@"; do
+			case $spec in [0-9]*:[0-9]*) fw+=(-L "127.0.0.1:${spec%%:*}:127.0.0.1:${spec##*:}") ;; *) die "bad port pair '$spec' (want <local>:<guest>)" ;; esac
+		done
+		exec ssh -N -i "$KEY" -p "$port" -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 \
+			-o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$VM/known_hosts" -o LogLevel=ERROR "${fw[@]}" "$SSH_USER@127.0.0.1" ;;
 	put) [ $# -eq 3 ] || die "usage: put <vm> <local> <remote>"; cmd_put "$@" ;;
 	get) [ $# -eq 3 ] || die "usage: get <vm> <remote> <local>"; cmd_get "$@" ;;
 	rebuild) need_tools; [ $# -ge 1 ] || die "usage: rebuild <vm>"; cmd_rebuild "$@" ;;

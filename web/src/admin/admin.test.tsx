@@ -811,6 +811,24 @@ describe("Users tab", () => {
     expect(await screen.findByText("Engineers")).toBeInTheDocument();
     expect(screen.getByText("power")).toBeInTheDocument();
   });
+  it("sets a user's daily upload total and switches their uploads off", async () => {
+    const calls = api({
+      "GET /users": [user],
+      "GET /groups": [],
+      "PATCH /users/7": { ok: true },
+    });
+    wrap(<UsersTab />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    fireEvent.change(screen.getByLabelText("Daily upload total (MiB)"), {
+      target: { value: "50" },
+    });
+    fireEvent.click(screen.getByLabelText("Block file uploads for this user"));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(calls.some((c) => c.method === "PATCH")).toBe(true));
+    const sent = calls.find((c) => c.method === "PATCH")?.body as Record<string, unknown>;
+    expect(sent.quota_upload_mb).toBe(50);
+    expect(sent.uploads_disabled).toBe(true);
+  });
   it("keeps the email field focused while typing in the invite dialog", async () => {
     api({ "GET /users": [], "GET /groups": [] });
     wrap(<UsersTab />);

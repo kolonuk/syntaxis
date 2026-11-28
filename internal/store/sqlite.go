@@ -382,16 +382,16 @@ func (s *SQLite) ListAccounts(ctx context.Context, kind string) ([]Account, erro
 func (s *SQLite) scanUser(row interface{ Scan(...any) error }) (*User, error) {
 	var u User
 	var models string
-	var cloud, term int
+	var cloud, term, upl int
 	var created, changed, remind int64
 	var totp, dis int
 	err := row.Scan(&u.ID, &u.Email, &u.Name, &u.PasswordHash, &u.TOTPSecret, &totp, &dis, &created, &changed, &remind,
-		&u.QuotaDailyTokens, &u.QuotaMonthlyTokens, &u.MaxSessions, &u.EgressMode, &models, &cloud, &term, &u.QuotaCPUMinutes, &u.Level, &u.GroupID)
+		&u.QuotaDailyTokens, &u.QuotaMonthlyTokens, &u.MaxSessions, &u.EgressMode, &models, &cloud, &term, &u.QuotaCPUMinutes, &u.Level, &u.GroupID, &u.QuotaUploadMB, &upl)
 	if err != nil {
 		return nil, mapErr(err)
 	}
 	u.Kind = KindUser
-	u.TOTPEnabled, u.Disabled, u.CloudToolsDisabled, u.TerminalDisabled = totp == 1, dis == 1, cloud == 1, term == 1
+	u.TOTPEnabled, u.Disabled, u.CloudToolsDisabled, u.TerminalDisabled, u.UploadsDisabled = totp == 1, dis == 1, cloud == 1, term == 1, upl == 1
 	u.CreatedAt, u.PasswordChangedAt, u.Remind2FAAfter = fromTS(created), fromTS(changed), fromTS(remind)
 	if err := json.Unmarshal([]byte(models), &u.AllowedModels); err != nil {
 		u.AllowedModels = nil
@@ -399,7 +399,7 @@ func (s *SQLite) scanUser(row interface{ Scan(...any) error }) (*User, error) {
 	return &u, nil
 }
 
-const userCols = `id,email,name,password_hash,totp_secret,totp_enabled,disabled,created_at,password_changed_at,remind_2fa_after,quota_daily_tokens,quota_monthly_tokens,max_sessions,egress_mode,allowed_models,cloud_tools_disabled,terminal_disabled,quota_cpu_minutes,level,group_id`
+const userCols = `id,email,name,password_hash,totp_secret,totp_enabled,disabled,created_at,password_changed_at,remind_2fa_after,quota_daily_tokens,quota_monthly_tokens,max_sessions,egress_mode,allowed_models,cloud_tools_disabled,terminal_disabled,quota_cpu_minutes,level,group_id,quota_upload_mb,uploads_disabled`
 
 // GetUser returns a chat user with policy fields.
 func (s *SQLite) GetUser(ctx context.Context, id int64) (*User, error) {
@@ -430,8 +430,8 @@ func (s *SQLite) UpdateUserPolicy(ctx context.Context, u User) error {
 	if u.AllowedModels == nil {
 		models = []byte("[]")
 	}
-	res, err := s.db.ExecContext(ctx, `UPDATE users SET quota_daily_tokens=?,quota_monthly_tokens=?,max_sessions=?,egress_mode=?,allowed_models=?,cloud_tools_disabled=?,terminal_disabled=?,quota_cpu_minutes=?,level=?,group_id=? WHERE id=?`,
-		u.QuotaDailyTokens, u.QuotaMonthlyTokens, u.MaxSessions, u.EgressMode, string(models), b2i(u.CloudToolsDisabled), b2i(u.TerminalDisabled), u.QuotaCPUMinutes, levelOrUser(u.Level), u.GroupID, u.ID)
+	res, err := s.db.ExecContext(ctx, `UPDATE users SET quota_daily_tokens=?,quota_monthly_tokens=?,max_sessions=?,egress_mode=?,allowed_models=?,cloud_tools_disabled=?,terminal_disabled=?,quota_cpu_minutes=?,level=?,group_id=?,quota_upload_mb=?,uploads_disabled=? WHERE id=?`,
+		u.QuotaDailyTokens, u.QuotaMonthlyTokens, u.MaxSessions, u.EgressMode, string(models), b2i(u.CloudToolsDisabled), b2i(u.TerminalDisabled), u.QuotaCPUMinutes, levelOrUser(u.Level), u.GroupID, u.QuotaUploadMB, b2i(u.UploadsDisabled), u.ID)
 	return affected(res, err)
 }
 
@@ -988,6 +988,13 @@ ON CONFLICT(user_id,day) DO UPDATE SET tokens_in=tokens_in+excluded.tokens_in,to
 	return err
 }
 
+// AddUploadBytes accumulates the size of files uploaded today.
+func (s *SQLite) AddUploadBytes(ctx context.Context, userID int64, day string, n int64) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO usage_daily (user_id,day,upload_bytes) VALUES (?,?,?)
+ON CONFLICT(user_id,day) DO UPDATE SET upload_bytes=upload_bytes+excluded.upload_bytes`, userID, day, n)
+	return err
+}
+
 // AddCPUSeconds accumulates daily CPU time.
 func (s *SQLite) AddCPUSeconds(ctx context.Context, userID int64, day string, seconds int64) error {
 	_, err := s.db.ExecContext(ctx, `INSERT INTO usage_daily (user_id,day,cpu_seconds) VALUES (?,?,?)
@@ -998,7 +1005,7 @@ ON CONFLICT(user_id,day) DO UPDATE SET cpu_seconds=cpu_seconds+excluded.cpu_seco
 // GetUsage returns one day's usage (zeros when absent).
 func (s *SQLite) GetUsage(ctx context.Context, userID int64, day string) (*Usage, error) {
 	u := Usage{UserID: userID, Day: day}
-	err := s.db.QueryRowContext(ctx, `SELECT tokens_in,tokens_out,sandbox_seconds,cpu_seconds FROM usage_daily WHERE user_id=? AND day=?`, userID, day).Scan(&u.TokensIn, &u.TokensOut, &u.SandboxSeconds, &u.CPUSeconds)
+	err := s.db.QueryRowContext(ctx, `SELECT tokens_in,tokens_out,sandbox_seconds,cpu_seconds,upload_bytes FROM usage_daily WHERE user_id=? AND day=?`, userID, day).Scan(&u.TokensIn, &u.TokensOut, &u.SandboxSeconds, &u.CPUSeconds, &u.UploadBytes)
 	if errors.Is(err, sql.ErrNoRows) {
 		return &u, nil
 	}
@@ -1008,8 +1015,8 @@ func (s *SQLite) GetUsage(ctx context.Context, userID int64, day string) (*Usage
 // SumUsage sums usage for days starting with dayPrefix (e.g. "2026-11" for a month).
 func (s *SQLite) SumUsage(ctx context.Context, userID int64, dayPrefix string) (*Usage, error) {
 	u := Usage{UserID: userID, Day: dayPrefix}
-	err := s.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(tokens_in),0),COALESCE(SUM(tokens_out),0),COALESCE(SUM(sandbox_seconds),0),COALESCE(SUM(cpu_seconds),0) FROM usage_daily WHERE user_id=? AND day LIKE ?`, userID, dayPrefix+"%").
-		Scan(&u.TokensIn, &u.TokensOut, &u.SandboxSeconds, &u.CPUSeconds)
+	err := s.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(tokens_in),0),COALESCE(SUM(tokens_out),0),COALESCE(SUM(sandbox_seconds),0),COALESCE(SUM(cpu_seconds),0),COALESCE(SUM(upload_bytes),0) FROM usage_daily WHERE user_id=? AND day LIKE ?`, userID, dayPrefix+"%").
+		Scan(&u.TokensIn, &u.TokensOut, &u.SandboxSeconds, &u.CPUSeconds, &u.UploadBytes)
 	return &u, err
 }
 

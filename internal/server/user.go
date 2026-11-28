@@ -250,7 +250,11 @@ func (a *App) handleMe(w http.ResponseWriter, r *http.Request) {
 				kinds = append(kinds, k)
 			}
 		}
-		out["uploads"] = map[string]any{"enabled": up.enabled, "max_bytes": up.maxBytes, "kinds": kinds}
+		enabled := up.enabled
+		if eu := a.user(r); eu != nil && eu.UploadsDisabled {
+			enabled = false // switched off for this user by their level, group or the admin
+		}
+		out["uploads"] = map[string]any{"enabled": enabled, "max_bytes": up.maxBytes, "kinds": kinds}
 		out["banners"] = health.UserBanners(a.healthFindings(r.Context()))
 		if cu, err := a.Store.GetUser(r.Context(), p.Account.ID); err == nil {
 			out["level"] = cu.Level
@@ -356,7 +360,7 @@ func (a *App) handleUsage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]any{
-		"daily": m.Daily, "monthly": m.Monthly, "sandbox_seconds": m.SandboxSeconds, "cpu_seconds": m.CPUSeconds,
+		"daily": m.Daily, "monthly": m.Monthly, "sandbox_seconds": m.SandboxSeconds, "cpu_seconds": m.CPUSeconds, "upload_bytes": m.UploadBytes, "uploads_off": u.UploadsDisabled,
 		"daily_resets_at": m.DailyResetsAt, "monthly_resets_at": m.MonthlyResetsAt,
 	})
 }

@@ -44,6 +44,9 @@ const (
 	SettingUploadsEnabled = "uploads_enabled"
 	SettingUploadMaxMB    = "upload_max_mb"
 	SettingUploadKinds    = "upload_kinds"
+	// SettingUploadDailyMB is how much each user may upload per day (MiB); 0 = no total. A level, a
+	// group or a user can set their own, or switch uploads off.
+	SettingUploadDailyMB = "upload_daily_mb"
 	// SettingUserProviders lets users bring a hosted model service of their own (off until an admin
 	// turns it on); see userproviders.go.
 	SettingUserProviders = settingUserProviders
@@ -190,7 +193,7 @@ func (a *App) adminUsers(w http.ResponseWriter, r *http.Request) {
 	for _, u := range us {
 		out = append(out, map[string]any{"id": u.ID, "email": u.Email, "name": u.Name, "disabled": u.Disabled, "totp_enabled": u.TOTPEnabled,
 			"invited": u.PasswordHash == "", "quota_daily_tokens": u.QuotaDailyTokens, "quota_monthly_tokens": u.QuotaMonthlyTokens,
-			"max_sessions": u.MaxSessions, "egress_mode": u.EgressMode, "allowed_models": u.AllowedModels, "cloud_tools_disabled": u.CloudToolsDisabled, "terminal_disabled": u.TerminalDisabled,
+			"max_sessions": u.MaxSessions, "egress_mode": u.EgressMode, "allowed_models": u.AllowedModels, "cloud_tools_disabled": u.CloudToolsDisabled, "terminal_disabled": u.TerminalDisabled, "quota_upload_mb": u.QuotaUploadMB, "uploads_disabled": u.UploadsDisabled,
 			"level": u.Level, "group_id": u.GroupID, "quota_cpu_minutes": u.QuotaCPUMinutes})
 	}
 	writeJSON(w, 200, out)
@@ -250,6 +253,8 @@ func (a *App) adminUserPatch(w http.ResponseWriter, r *http.Request) {
 		CloudToolsDisabled *bool     `json:"cloud_tools_disabled"`
 		TerminalDisabled   *bool     `json:"terminal_disabled"`
 		QuotaCPUMinutes    *int64    `json:"quota_cpu_minutes"`
+		QuotaUploadMB      *int64    `json:"quota_upload_mb"`
+		UploadsDisabled    *bool     `json:"uploads_disabled"`
 		Level              *string   `json:"level"`
 		GroupID            *int64    `json:"group_id"`
 	}
@@ -283,6 +288,16 @@ func (a *App) adminUserPatch(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		u.GroupID = *b.GroupID
+	}
+	if b.QuotaUploadMB != nil {
+		if *b.QuotaUploadMB < -1 {
+			writeErr(w, 400, "the upload total cannot be below -1 (-1 means unlimited)")
+			return
+		}
+		u.QuotaUploadMB = *b.QuotaUploadMB
+	}
+	if b.UploadsDisabled != nil {
+		u.UploadsDisabled = *b.UploadsDisabled
 	}
 	if b.QuotaCPUMinutes != nil {
 		u.QuotaCPUMinutes = *b.QuotaCPUMinutes
@@ -678,6 +693,7 @@ var settingDefaults = map[string]string{
 	SettingRotationDays: "30", SettingScanMode: "warn", SettingUserOverride: "true", SettingDailyTokens: "0", SettingMonthlyTokens: "0",
 	SettingVisionModels: "", SettingSearchURL: "",
 	SettingUploadsEnabled: "false", SettingUploadMaxMB: "10", SettingUploadKinds: "images,pdf,documents,text",
+	SettingUploadDailyMB: "500",
 	SettingUserProviders: "false",
 }
 
@@ -699,7 +715,7 @@ func validSetting(k, v string) bool {
 	case SettingUploadKinds:
 		_, err := uploadcheck.ParseKinds(v)
 		return err == nil
-	case SettingRotationDays, SettingDailyTokens, SettingMonthlyTokens:
+	case SettingRotationDays, SettingDailyTokens, SettingMonthlyTokens, SettingUploadDailyMB:
 		n, err := strconv.Atoi(v)
 		return err == nil && n >= 0
 	}

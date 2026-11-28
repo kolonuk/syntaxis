@@ -51,6 +51,8 @@ type User struct {
 	CloudToolsDisabled bool
 	TerminalDisabled   bool // admin switch: this user may not open an interactive terminal
 	QuotaCPUMinutes    int64
+	QuotaUploadMB      int64  // daily upload total in MiB; 0 follows the level, group and instance, -1 is unlimited
+	UploadsDisabled    bool   // admin switch: this user may not upload files
 	Level              string // "user" | "poweruser" | "admin"
 	GroupID            int64  // 0 = no group
 }
@@ -73,6 +75,8 @@ type PolicyData struct {
 	AllowedModels []string `json:"allowed_models,omitempty"`
 	NoTerminal    bool     `json:"no_terminal,omitempty"`
 	NoCloudTools  bool     `json:"no_cloud_tools,omitempty"`
+	DailyUploadMB int64    `json:"daily_upload_mb,omitempty"` // daily upload total in MiB; -1 unlimited
+	NoUploads     bool     `json:"no_uploads,omitempty"`
 }
 
 // Connection is the record of one user's connection to an external service. The credentials
@@ -309,6 +313,7 @@ type Usage struct {
 	TokensOut      int64
 	SandboxSeconds int64
 	CPUSeconds     int64 // CPU time actually used by the sandbox processes
+	UploadBytes    int64 // bytes of files uploaded today
 }
 
 // Secret is an encrypted secret row.
@@ -470,6 +475,8 @@ type Store interface {
 
 	// usage
 	AddUsage(ctx context.Context, userID int64, day string, in, out, sandboxSeconds int64) error
+	// AddUploadBytes accumulates the size of files a user uploaded today.
+	AddUploadBytes(ctx context.Context, userID int64, day string, n int64) error
 	// AddCPUSeconds accumulates CPU time used by a user's sandboxes today.
 	AddCPUSeconds(ctx context.Context, userID int64, day string, seconds int64) error
 	GetUsage(ctx context.Context, userID int64, day string) (*Usage, error)

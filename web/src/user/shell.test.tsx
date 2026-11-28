@@ -33,6 +33,25 @@ const me = {
   remind_2fa: false,
 };
 
+describe("the open session", () => {
+  it("is still open after the page is loaded again", async () => {
+    const session = {
+      id: "s1",
+      title: "Fix the build",
+      model: "prov/m1",
+      state: "idle",
+      autonomy: "workspace",
+      repo: "",
+      repo_branch: "",
+    };
+    sessionStorage.setItem("syx-current-session", "s1");
+    serve({ "GET /me": me, "GET /sessions": [session], "GET /usage": usage });
+    render(<App />);
+    expect(await screen.findByRole("heading", { name: "Fix the build", level: 2 })).toBeTruthy();
+    sessionStorage.clear();
+  });
+});
+
 describe("the chat app's title bar and new-session dialog", () => {
   it("puts the sessions/automations switch on the left, next to the name, with a border", async () => {
     serve({ "GET /me": me, "GET /sessions": [], "GET /usage": usage });

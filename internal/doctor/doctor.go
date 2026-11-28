@@ -23,8 +23,10 @@ import (
 	"github.com/kolonuk/syntaxis/internal/health"
 	"github.com/kolonuk/syntaxis/internal/provider"
 	"github.com/kolonuk/syntaxis/internal/sandbox"
+	"github.com/kolonuk/syntaxis/internal/secrets"
 	"github.com/kolonuk/syntaxis/internal/settings"
 	"github.com/kolonuk/syntaxis/internal/store"
+	"github.com/kolonuk/syntaxis/internal/vault"
 )
 
 // Deps are the live systems to inspect. Any may be nil/zero.
@@ -223,6 +225,13 @@ func collectSecurity(ctx context.Context, d Deps, s *health.State) {
 		sc.SMTPConfigured = settings.Effective(ctx, d.Store, os.Getenv, "smtp_host") != ""
 	}
 	sc.MasterKeySet = len(c.MasterKey) == 32
+	if sc.MasterKeySet && d.Store != nil {
+		if v, err := vault.New(c.MasterKey); err == nil {
+			if st, err := secrets.CheckKey(ctx, d.Store, v, false); err == nil && st == secrets.KeyWrong {
+				sc.MasterKeyWrong = true
+			}
+		}
+	}
 	if kf := os.Getenv("SYNTAXIS_MASTER_KEY_FILE"); kf != "" {
 		sc.MasterKeyInDataDir = within(kf, c.DataDir)
 	}

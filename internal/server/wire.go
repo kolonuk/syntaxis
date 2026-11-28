@@ -289,6 +289,9 @@ func (a *App) runSession(ctx context.Context, run *Run, s *store.ChatSession, u 
 		ex.MCP = bridge
 	}
 	ex.Search = a.searchFunc(bg)
+	ex.Draft = func(c context.Context, kind, material string) (string, error) {
+		return a.draftText(c, u, s, redactNow, kind, material)
+	}
 	ex.Memory = sessionMemory{a: a, userID: u.ID, repo: s.RepoName, redact: redactNow}
 	if s.RepoName != "" {
 		// pull requests are opened by the server with the user's own connection, so the token is not

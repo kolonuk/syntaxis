@@ -48,11 +48,19 @@ Write-only values such as the mail password are stored encrypted as instance sec
 
 ## Levels, groups and per-user settings
 
-Every chat user has a level (`user`, `poweruser`, `admin`) and may be in a group. Levels, groups and users carry the same settings: token quotas, concurrent sessions, daily compute minutes, egress mode, allowed models, and switches for the terminal and cloud tooling.
+Every chat user has a level (`user`, `poweruser`, `admin`) and may be in a group. Levels, groups and users carry the same settings: token quotas, concurrent sessions, daily compute minutes, a daily upload total, egress mode, allowed models, and switches for the terminal, cloud tooling and file uploads.
 
 Set levels and groups under **Levels & groups**, and a user's level and group under **Users → Edit**.
 
 The most specific value wins: user, then group, then level, then the instance default. `0` means "not set here" and `-1` means unlimited. An on/off switch is off if any of the three turns it off.
+
+### File uploads
+
+Uploads are off until you switch them on under **Policies → Allow file uploads**. The same page sets the largest file, the kinds allowed and the **daily upload total per user** (MiB; default 500, `0` for no total).
+
+- A level, group or user can set its own daily total (**Levels & groups**, **Users → Edit**), or switch uploads off with **No file uploads**. The most specific total wins; a switch that is off anywhere stays off.
+- An upload that would take a user past today's total is refused with the message "Daily upload total reached". The total resets at midnight UTC.
+- Users see today's uploads against their total under Settings → Usage, and the app hides upload buttons for a user whose uploads are off.
 
 The `admin` level is for an admin's own chat account (same email as the admin account). It adds the "Admin mode" link; see `SYNTAXIS_ADMIN_URL`.
 
@@ -60,7 +68,7 @@ The `admin` level is for an admin's own chat account (same email as the admin ac
 
 Add providers (Ollama, llama.cpp, LiteLLM, OpenAI-compatible) with an optional API key, stored encrypted. Set **concurrency** to the server's real parallelism. Discovered models start disabled. Set a **context override** for a model when the server cannot report its real context window.
 
-**Helper model** (per provider, optional): a small, fast model for session titles, summaries of long watch events and compaction of long conversations (compaction only if its context window is at least as large as the session model's). It is used only while the server reports it as already loaded; Syntaxis never loads or swaps a model for it. If it is not loaded or a call fails, the session's own model does the job and a health warning is raised.
+**Helper model** (per provider, optional): a small, fast model for session titles, summaries of long watch events, compaction of long conversations (compaction only if its context window is at least as large as the session model's), and writing text from changes the agent has already made: a commit message when the agent leaves it out, a pull request's title and description when it leaves them out, and the tidy numbered plan from the agent's outline in plan mode. The text is written from the staged diff or the branch's commits with secrets redacted; an outline or message the agent writes itself is kept as it is (a plan is only tidied). The jobs count against the user's quota like any model call. It is used only while the server reports it as already loaded; Syntaxis never loads or swaps a model for it. If it is not loaded or a call fails, the session's own model does the job and a health warning is raised.
 
 **Probe** (per model): asks the model to call a trivial tool, and asks for a long reply to check whether it streams or arrives as one block. It can load the model, so it runs only when you press it. The result decides whether agent mode is offered for that model. A buffered stream raises a health warning.
 
@@ -119,6 +127,23 @@ Browser image notes: Chromium is wrapped to start with `--no-sandbox` because it
 ### Making your own
 
 Copy an example Dockerfile from `images/templates/`. Keep `USER 10001:10001` and have tools write their caches under `/tmp`, because the sandbox root filesystem is read-only. Add the image under **Environments**, together with the devcontainer images a repository may name to get it (tags are ignored).
+
+### Building images in a session
+
+A session can build a container image from a Dockerfile inside its own sandbox. It needs no Docker socket and no extra privileges.
+
+```sh
+syntaxis-build -t localhost/app:1 /workspace/app        # takes the arguments of `buildah build`
+buildah push localhost/app:1 oci-archive:/workspace/app.tar
+```
+
+- The default sandbox image has `buildah` and `crun`, and `syntaxis-build` runs the build with the settings that work under gVisor. A custom sandbox image needs the same two packages and the files in `images/sandbox` (`containers.conf`, `storage.conf`, `syntaxis-build`). They add about 110 MB to the image.
+- `RUN` steps run for real, in a user namespace with a single user, so the build runs as the sandbox user and files in a base image owned by other users are kept as that user.
+- The layers are kept in `/workspace/.containers`, with a full copy of each layer. They count against the workspace size limit. Delete the folder to reclaim the space.
+- A base image is pulled from its registry through the sandbox network, so the egress mode must allow the registry (the default `open` mode does). Registries may limit anonymous pulls.
+- The result stays in the workspace. Write it out with `buildah push` as an OCI or Docker archive, or to a registry.
+- Use fully qualified image names (`docker.io/library/alpine:3.20`) when a Dockerfile `FROM` names a registry other than the default.
+- Building an image for the sandbox itself is a different job: the admin adds it under Environments (above), because a session cannot start a container.
 
 ### How sessions use environments
 

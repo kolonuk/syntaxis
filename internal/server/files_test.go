@@ -464,3 +464,76 @@ func TestBackupAndRestoreKeepEverything(t *testing.T) {
 		t.Fatal("a different master key read the secret")
 	}
 }
+
+// A level, a group or the user can switch uploads off, and a daily total stops further uploads. Both
+// are refused before any sandbox is needed.
+func TestUploadsCanBeLimitedPerUserLevelAndGroup(t *testing.T) {
+	e := newEnv(t)
+	seedModel(e)
+	ctx := context.Background()
+	_ = e.st.SetSetting(ctx, SettingUploadsEnabled, "true")
+	u := e.userSession("lim@example.com")
+	_, s, _ := u.do("POST", "/api/sessions", map[string]string{"model": "prov/m1"})
+	url := "/api/sessions/" + s["id"].(string) + "/files/upload?name=a.txt"
+	body := []byte("hello")
+	acc, _ := e.st.GetAccountByEmail(ctx, store.KindUser, "lim@example.com")
+	acct, _ := e.st.GetUser(ctx, acc.ID)
+	meUploads := func() bool {
+		_, me, _ := u.do("GET", "/api/me", nil)
+		return me["uploads"].(map[string]any)["enabled"].(bool)
+	}
+	if !meUploads() {
+		t.Fatal("uploads are off for an ordinary user although the admin switched them on")
+	}
+
+	// the user's own switch
+	acct.UploadsDisabled = true
+	_ = e.st.UpdateUserPolicy(ctx, *acct)
+	if code, _, raw := u.doRaw("POST", url, "application/octet-stream", body); code != 403 || !strings.Contains(string(raw), "switched off for your account") {
+		t.Fatalf("a user with uploads off: %d %s", code, raw)
+	}
+	if meUploads() {
+		t.Fatal("the app still offers uploads to a user they are switched off for")
+	}
+	acct.UploadsDisabled = false
+	_ = e.st.UpdateUserPolicy(ctx, *acct)
+
+	// the level's and the group's switch
+	lid, _ := e.st.UpsertPolicy(ctx, store.Policy{Kind: "level", Name: "user", Data: store.PolicyData{NoUploads: true}})
+	if code, _, _ := u.doRaw("POST", url, "application/octet-stream", body); code != 403 {
+		t.Fatalf("a level with uploads off: %d", code)
+	}
+	_ = e.st.DeletePolicy(ctx, lid)
+	gid, _ := e.st.UpsertPolicy(ctx, store.Policy{Kind: "group", Name: "readers", Data: store.PolicyData{NoUploads: true}})
+	acct.GroupID = gid
+	_ = e.st.UpdateUserPolicy(ctx, *acct)
+	if code, _, _ := u.doRaw("POST", url, "application/octet-stream", body); code != 403 {
+		t.Fatalf("a group with uploads off: %d", code)
+	}
+	_ = e.st.DeletePolicy(ctx, gid)
+	acct.GroupID = 0
+	_ = e.st.UpdateUserPolicy(ctx, *acct)
+
+	// the daily total: 1 MiB, of which today's uploads already used it up
+	acct.QuotaUploadMB = 1
+	_ = e.st.UpdateUserPolicy(ctx, *acct)
+	_ = e.app.Quota.RecordUpload(ctx, acct.ID, 1<<20)
+	code, _, raw := u.doRaw("POST", url, "application/octet-stream", body)
+	if code != 429 || !strings.Contains(string(raw), "upload total") {
+		t.Fatalf("past the daily total: %d %s", code, raw)
+	}
+	// it shows on the usage screen
+	_, use, _ := u.do("GET", "/api/usage", nil)
+	if up, ok := use["upload_bytes"].(map[string]any); !ok || up["Used"].(float64) != 1<<20 || up["Limit"].(float64) != 1<<20 {
+		t.Fatalf("usage: %v", use)
+	}
+	// the same total is a group value: the user's own 0 follows it
+	acct.QuotaUploadMB = 0
+	_ = e.st.UpdateUserPolicy(ctx, *acct)
+	gid, _ = e.st.UpsertPolicy(ctx, store.Policy{Kind: "group", Name: "small", Data: store.PolicyData{DailyUploadMB: 1}})
+	acct.GroupID = gid
+	_ = e.st.UpdateUserPolicy(ctx, *acct)
+	if code, _, _ := u.doRaw("POST", url, "application/octet-stream", body); code != 429 {
+		t.Fatalf("a total set by a group: %d", code)
+	}
+}

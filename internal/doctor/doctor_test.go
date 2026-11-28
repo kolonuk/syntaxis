@@ -3,6 +3,7 @@
 package doctor
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -18,8 +19,10 @@ import (
 	"github.com/kolonuk/syntaxis/internal/health"
 	"github.com/kolonuk/syntaxis/internal/provider"
 	"github.com/kolonuk/syntaxis/internal/sandbox"
+	"github.com/kolonuk/syntaxis/internal/secrets"
 	"github.com/kolonuk/syntaxis/internal/store"
 	"github.com/kolonuk/syntaxis/internal/testenv"
+	"github.com/kolonuk/syntaxis/internal/vault"
 )
 
 func TestIsPublicBind(t *testing.T) {
@@ -129,6 +132,31 @@ func TestUnreachableProviderCollected(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("unreachable provider not reported with a user banner")
+	}
+}
+
+func TestAWrongMasterKeyIsReported(t *testing.T) {
+	st, _ := store.OpenSQLite(filepath.Join(t.TempDir(), "k.db"))
+	defer st.Close()
+	ctx := context.Background()
+	right, _ := vault.New(bytes.Repeat([]byte{7}, 32))
+	if _, err := secrets.CheckKey(ctx, st, right, true); err != nil {
+		t.Fatal(err)
+	}
+	for key, wantWrong := range map[byte]bool{7: false, 9: true} {
+		state := Collect(ctx, Deps{Cfg: &config.Config{MasterKey: bytes.Repeat([]byte{key}, 32)}, Store: st})
+		if state.Security.MasterKeyWrong != wantWrong {
+			t.Fatalf("key %d: wrong = %v", key, state.Security.MasterKeyWrong)
+		}
+		found := false
+		for _, f := range health.NewEngine(health.DefaultThresholds()).Run(state) {
+			if f.CheckID == health.CheckMasterKey && f.Severity == health.Error {
+				found = true
+			}
+		}
+		if found != wantWrong {
+			t.Fatalf("key %d: finding = %v", key, found)
+		}
 	}
 }
 

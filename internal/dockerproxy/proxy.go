@@ -167,6 +167,14 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if rt.check != nil {
 			nb, err := rt.check(p, r, m, body)
+			if errors.Is(err, errNoSuchContainer) {
+				// the daemon's own answer for a container that does not exist (a session restored from a
+				// backup remembers a container of another machine); nothing is passed on to the daemon
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusNotFound)
+				_ = json.NewEncoder(w).Encode(map[string]string{"message": "No such container: " + m[1]})
+				return
+			}
 			if err != nil {
 				p.refuse(w, r, err)
 				return
@@ -202,6 +210,12 @@ const RefusalMarker = "refused by the Syntaxis Docker proxy"
 
 // ---- upstream lookups ----
 
+// errNotFound is the daemon's 404; errNoSuchContainer is that answer for a container id.
+var (
+	errNotFound        = errors.New("not found")
+	errNoSuchContainer = errors.New("no such container")
+)
+
 func (p *Proxy) getJSON(ctx context.Context, pth string, v any) error {
 	// fixed host (the daemon socket); pth is built here from ids that matched the route patterns
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://docker"+pth, nil) //nolint:gosec
@@ -213,6 +227,9 @@ func (p *Proxy) getJSON(ctx context.Context, pth string, v any) error {
 		return err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return fmt.Errorf("%s: %w", pth, errNotFound)
+	}
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("%s: %s", pth, resp.Status)
 	}
@@ -237,6 +254,9 @@ type inspected struct {
 func (p *Proxy) inspect(ctx context.Context, cid string) (*inspected, error) {
 	var c inspected
 	if err := p.getJSON(ctx, "/containers/"+url.PathEscape(cid)+"/json", &c); err != nil {
+		if errors.Is(err, errNotFound) {
+			return nil, fmt.Errorf("unknown container: %w", errNoSuchContainer)
+		}
 		return nil, fmt.Errorf("unknown container: %w", err)
 	}
 	return &c, nil

@@ -1,37 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-import AxeBuilder from "@axe-core/playwright";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
+import { fits, scan, sizes, watchErrors } from "./helpers";
 import { ADMIN_URL, BASE_URL, savedState } from "./session";
 
 // Every screen of the admin app and of the user's settings, signed in, in light and dark and on a
 // phone: it loads without a script error, fits the width, and has no serious accessibility problem.
-
-async function scan(page: Page, where = "") {
-  const { violations } = await new AxeBuilder({ page })
-    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
-    .analyze();
-  for (const v of violations)
-    console.log(
-      `${where}: ${v.impact}: ${v.id} (${v.nodes.length}) ${v.help} ${v.nodes.map((n) => n.target.join(" ")).join(" | ")}`,
-    );
-  expect(violations.filter((v) => v.impact === "serious" || v.impact === "critical")).toEqual([]);
-}
-
-async function fits(page: Page, where = "") {
-  const over = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-  expect(over, `the page is wider than the window ${where}`).toBeLessThanOrEqual(1);
-}
-
-function watchErrors(page: Page): string[] {
-  const errors: string[] = [];
-  page.on("pageerror", (e) => errors.push(e.message));
-  return errors;
-}
-
-const sizes = [
-  { name: "desktop", width: 1280, height: 800 },
-  { name: "phone", width: 390, height: 800 },
-];
 
 test.describe("admin app screens", () => {
   test.skip(!savedState("admin"), "no signed-in admin (E2E_SETUP_TOKEN or E2E_ADMIN_PASSWORD)");
@@ -82,7 +55,7 @@ test.describe("admin app screens", () => {
     await scan(page);
     await page.getByRole("button", { name: "Cancel" }).click();
     await nav.getByRole("button", { name: "Users", exact: true }).click();
-    await expect(page.getByText("e2e-user@example.com")).toBeVisible();
+    await expect(page.getByText(process.env.E2E_USER_EMAIL ?? "")).toBeVisible();
   });
   test("inviting a user keeps the typing in the email field", async ({ page }) => {
     await page.goto(ADMIN_URL + "/");

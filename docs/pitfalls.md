@@ -40,17 +40,11 @@ Sandboxes have fixed CPU, memory and process limits. On top of that Syntaxis wat
 
 ## Backups and upgrades
 
-Back up the database (`syntaxis backup <file>`), the workspace volumes, and the **master key, separately**. Without the key stored secrets and 2FA cannot be recovered, and a wrong key is not noticed until a secret fails to decrypt.
+Back up with `sudo sh scripts/backup.sh <folder>`: it copies the database, the workspace volumes and `.env` (which holds the **master key**). Without the key stored secrets and 2FA cannot be recovered, and a wrong key is not noticed until a secret fails to decrypt. Restore on a new machine with `scripts/install.sh` and `scripts/restore.sh`. The steps, and the commands the scripts run, are in [backup and restore](backup-restore.md).
 
-`syntaxis backup` writes a consistent copy, then opens it: if SQLite finds it damaged or a table missing, the file is removed and the command fails. The file holds everything Syntaxis keeps (users, sessions, notes, hooks, commands, shares, automations, tokens, settings). To restore: stop Syntaxis, put the file where the old one was (`<data dir>/syntaxis.db`, with the old master key in place), and start it again.
+`syntaxis backup <file>` writes a consistent copy of the database, then opens it: if SQLite finds it damaged or a table missing, the file is removed and the command fails.
 
-A workspace volume is a Docker volume named `syntaxis-ws-u<user id>`. To copy one, run `tar` as root in a throwaway container, one end into the other (replace the names and the image with one you have):
-
-```sh
-docker run --rm --user 0 -v OLD-VOLUME:/w:ro IMAGE tar -C /w -cpf - . | docker run --rm -i --user 0 -v NEW-VOLUME:/w IMAGE tar -C /w -xpf -
-```
-
-Without `--user 0` the sandbox image runs as a normal user and cannot write the volume. This keeps content, permissions, owners and links. `scripts/update.sh` takes a backup, upgrades and rolls back if the new version is unhealthy. To check which version is running, see Settings → Profile, `syntaxis version` or `/api/version`, and compare with the [changelog](../CHANGELOG.md).
+`scripts/update.sh` takes a backup, upgrades and rolls back if the new version is unhealthy. To check which version is running, see Settings → Profile, `syntaxis version` or `/api/version`, and compare with the [changelog](../CHANGELOG.md).
 
 ## Known limits
 

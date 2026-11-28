@@ -37,7 +37,7 @@ If something real is unavailable, the test skips with `NOT TESTED: <reason>`; it
 
 Tests that start sandboxes use user ids far above any real user's and clean up after themselves. Whole-host operations (the reaper, the kill switch) are scoped to the test's own containers, so a Syntaxis running on the same Docker host is not affected.
 
-The web checks: `npm run e2e` (Playwright flows, and every admin and settings screen signed in, with axe accessibility on desktop and phone widths) and `npm run lighthouse` need a running instance (CI runs them against the one the installer creates; see `web/playwright.config.ts`); `npm run budget` checks the built bundle sizes.
+The web checks: `npm run e2e` (Playwright flows, every admin and settings screen signed in, and the session screen with a real sandbox and a stand-in model, with axe accessibility on desktop and phone widths; the session specs run only with `E2E_MODEL_URL`, see `.claude/skills/check-the-web-app/SKILL.md`) and `npm run lighthouse` need a running instance (CI runs them against the one the installer creates; see `web/playwright.config.ts`); `npm run budget` checks the built bundle sizes.
 
 ## Skills for contributors
 

@@ -243,7 +243,7 @@ export function Files({
         <a
           className="btn btn-ghost"
           href={`/api${base}/files/zip?path=${q(path)}`}
-          aria-label={
+          title={
             path === ROOT
               ? "Download the whole workspace as a zip"
               : "Download this folder as a zip"
@@ -315,7 +315,7 @@ export function Files({
                       <a
                         className="btn btn-ghost"
                         href={`/api${base}/files/zip?path=${q(p)}`}
-                        aria-label={`Download ${e.name} as a zip`}
+                        aria-label={`Download zip of ${e.name}`}
                       >
                         Download zip
                       </a>

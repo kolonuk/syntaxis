@@ -8,12 +8,13 @@ These scripts create a throwaway virtual machine (VM), run such a test inside it
 
 The VM tooling (QEMU and its helpers) runs inside a Docker container, so the only things your machine needs are Docker and KVM.
 
-The scripts run three tests:
+The scripts run these tests:
 
 | Test | Script | What it proves |
 |---|---|---|
 | Install and security suite | `suite.sh` | Syntaxis installs on each supported Linux distribution, and sandboxes cannot reach your network or the host. |
 | Upgrade test | `upgrade-test.sh` | An older install updates to a newer release through the admin app, and a failed update rolls back. |
+| Restore test | `restore-test.sh` | A backup made on one install restores on a clean machine, with the accounts, secrets, notes and workspaces intact. |
 | Self-test | `selftest.sh` | The VM scripts themselves work. Only needed after changing them. |
 
 ## What you need
@@ -119,6 +120,39 @@ Settings: `SYX_UPGRADE_FROM` (release to start from, default `v0.1.3`), `SYX_KEE
 
 The guest calls the GitHub API. GitHub limits unauthenticated requests per address, so a run can fail with "GitHub is limiting requests from this address". Wait a few minutes and run it again.
 
+## Run the restore test
+
+```sh
+test/vm/vm.sh restore-test.sh              # debian12
+test/vm/vm.sh restore-test.sh rocky9       # a named distribution
+```
+
+It backs up one install and restores it on a clean machine, following [backup and restore](../../docs/backup-restore.md):
+
+1. In a new VM, installs Syntaxis, adds an admin with two-factor, a user, a stored secret, a note and a session with a file in its workspace, and runs `scripts/backup.sh`. The backup is copied out and the VM is destroyed.
+2. In a second, clean VM, puts the backup's `env` in place, runs `scripts/install.sh` and `scripts/restore.sh`, then checks the stack is healthy, both accounts sign in with the old passwords and two-factor, the note, the session and its file are back, the secret reaches the session's shell, the update service runs, and `doctor` reports no error.
+3. Restores with a different master key and checks the script refuses, that a server started with another key cannot read the stored two-factor seed, and that `doctor` reports `security.master-key`.
+
+Settings: `SYX_INSTALL_VERSION` (a published release to install; by default the images are built from this checkout, which takes longer but tests the code in the repository), `SYX_KEEP=1` (keep the VMs), `SYX_SUITE_MEM` (MB per VM, default 4096).
+
+## Run the browser tests
+
+```sh
+test/vm/vm.sh browser-test.sh              # default distribution
+test/vm/vm.sh browser-test.sh rocky9       # a named distribution
+```
+
+This runs the web app's Playwright tests against a real install in a fresh VM, including the session screen, which needs a working gVisor sandbox:
+
+1. Creates a VM with internet access, copies the repository in and runs `scripts/install.sh`, which builds the images from the repository, so the web app tested is the one in your checkout.
+2. Starts the stand-in model server (`web/e2e/stand-in-model.mjs`) in the harness container. The VM reaches it at `10.0.2.2`.
+3. Forwards the VM's chat and admin ports to the container (`vmctl.sh forward`).
+4. Runs every spec in `web/e2e`: sign-in pages, every admin and settings screen, and the session screen, in light and dark at desktop and phone widths.
+
+Settings: `SYX_KEEP=1` keeps the VM, `SYX_BROWSER_REUSE=1` reuses the VM from an earlier run (the repository is copied again and the images rebuilt, which is quicker than a new install), `SYX_BROWSER_ARGS` passes arguments to `playwright test`, for example `"e2e/session.spec.ts -g dark"`, and `SYX_SUITE_MEM` sets the VM memory in MB (default 6144).
+
+Logs, including the Playwright output, are in `$SYX_VM_HOME/results/browser-<timestamp>/` (copy them out with `vm.sh results`).
+
 ## Read the results
 
 Each run prints `PASS` or `FAIL` for every step and ends with a summary. Copy the logs out of the volume with:
@@ -150,6 +184,7 @@ test/vm/vm.sh selftest.sh debian12     # one
 | `create <vm> <distro> [cpus] [mem-MB] [disk]` | Make a VM. Defaults: 2 cpus, 2048 MB, 20G. |
 | `start <vm> [--net=nat]` | Boot it and wait for SSH. |
 | `ssh <vm> [command...]` | Open a shell, or run one command, as user `tester`. |
+| `forward <vm> <local>:<guest>...` | Forward ports of the container's loopback to ports in the VM. Runs until interrupted. |
 | `put <vm> <path-in-container> <remote>` / `get` | Copy a file in or out. Paths are inside the container; `/data` is the volume. |
 | `stop <vm>` | Shut it down. |
 | `rebuild <vm>` | Wipe it back to a clean base image and boot. |

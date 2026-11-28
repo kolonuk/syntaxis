@@ -8,7 +8,7 @@
 //
 //   - Numbers and modes (quotas, session limit, egress mode, allowed models): the most specific
 //     layer that sets a value wins, so an explicit setting on a user overrides their group.
-//   - On/off permissions (terminal, cloud tooling): a permission is off if any layer turns it
+//   - On/off permissions (terminal, cloud tooling, uploads): a permission is off if any layer turns it
 //     off. A user cannot be given back something their level or group takes away; to allow it,
 //     change the level or group.
 package policy
@@ -34,6 +34,9 @@ func Apply(u store.User, level, group *store.PolicyData) store.User {
 		if u.QuotaCPUMinutes == 0 {
 			u.QuotaCPUMinutes = layer.CPUMinutes
 		}
+		if u.QuotaUploadMB == 0 {
+			u.QuotaUploadMB = layer.DailyUploadMB
+		}
 		if u.EgressMode == "" {
 			u.EgressMode = layer.EgressMode
 		}
@@ -42,6 +45,7 @@ func Apply(u store.User, level, group *store.PolicyData) store.User {
 		}
 		u.TerminalDisabled = u.TerminalDisabled || layer.NoTerminal
 		u.CloudToolsDisabled = u.CloudToolsDisabled || layer.NoCloudTools
+		u.UploadsDisabled = u.UploadsDisabled || layer.NoUploads
 	}
 	return u
 }
@@ -53,7 +57,7 @@ func Valid(p store.PolicyData) string {
 	default:
 		return "egress mode must be open, allowlist or none"
 	}
-	if p.DailyTokens < -1 || p.MonthlyTokens < -1 || p.MaxSessions < -1 || p.CPUMinutes < -1 {
+	if p.DailyTokens < -1 || p.MonthlyTokens < -1 || p.MaxSessions < -1 || p.CPUMinutes < -1 || p.DailyUploadMB < -1 {
 		return "limits cannot be below -1 (-1 means unlimited)"
 	}
 	return ""

@@ -67,3 +67,43 @@ func TestValid(t *testing.T) {
 		t.Fatal("good values refused")
 	}
 }
+
+func TestUploadLimitsResolveLikeTheOtherLimits(t *testing.T) {
+	level := &store.PolicyData{DailyUploadMB: 100}
+	group := &store.PolicyData{DailyUploadMB: 20}
+	if got := Apply(store.User{}, level, group); got.QuotaUploadMB != 20 {
+		t.Fatalf("the group beats the level: %d", got.QuotaUploadMB)
+	}
+	if got := Apply(store.User{}, level, nil); got.QuotaUploadMB != 100 {
+		t.Fatalf("the level fills in when there is no group: %d", got.QuotaUploadMB)
+	}
+	if got := Apply(store.User{QuotaUploadMB: 5}, level, group); got.QuotaUploadMB != 5 {
+		t.Fatalf("a user's own total beats the group: %d", got.QuotaUploadMB)
+	}
+	if got := Apply(store.User{QuotaUploadMB: -1}, level, group); got.QuotaUploadMB != -1 {
+		t.Fatalf("-1 on a user is unlimited and is kept: %d", got.QuotaUploadMB)
+	}
+}
+
+func TestUploadsStayOffIfAnyLayerSwitchesThemOff(t *testing.T) {
+	off, on := &store.PolicyData{NoUploads: true}, &store.PolicyData{}
+	for name, c := range map[string]struct {
+		u            store.User
+		level, group *store.PolicyData
+		want         bool
+	}{
+		"nobody":      {store.User{}, on, on, false},
+		"the level":   {store.User{}, off, on, true},
+		"the group":   {store.User{}, on, off, true},
+		"the user":    {store.User{UploadsDisabled: true}, on, on, true},
+		"no layers":   {store.User{}, nil, nil, false},
+		"both layers": {store.User{}, off, off, true},
+	} {
+		if got := Apply(c.u, c.level, c.group).UploadsDisabled; got != c.want {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+	if Valid(store.PolicyData{DailyUploadMB: -2}) == "" {
+		t.Fatal("an upload total below -1 was accepted")
+	}
+}

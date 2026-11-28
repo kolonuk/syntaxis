@@ -21,9 +21,14 @@ const (
 	TaskTitle      Task = "title"
 	TaskSummary    Task = "summary"
 	TaskCompaction Task = "compaction"
-	TaskPlan       Task = "plan"
+	TaskPlan       Task = "plan" // planning itself: the session's own model
 	TaskEdit       Task = "edit"
 	TaskChat       Task = "chat"
+	// Writing jobs that are done from a text the session's model has already produced or from a
+	// diff: a commit message, a pull request's title and description, and the tidy numbered plan.
+	TaskCommit    Task = "commit"
+	TaskPR        Task = "pr"
+	TaskPlanDraft Task = "plan_draft"
 )
 
 // Profile is the admin's routing configuration.
@@ -54,7 +59,13 @@ type Decision struct {
 // ErrNotResident is returned by CanEnable when the profile would swap models.
 var ErrNotResident = errors.New("routing: models are not co-resident")
 
-func isHelperTask(t Task) bool { return t == TaskTitle || t == TaskSummary || t == TaskCompaction }
+func isHelperTask(t Task) bool {
+	switch t {
+	case TaskTitle, TaskSummary, TaskCompaction, TaskCommit, TaskPR, TaskPlanDraft:
+		return true
+	}
+	return false
+}
 
 func loadedSet(s Snapshot) map[string]bool {
 	m := map[string]bool{}

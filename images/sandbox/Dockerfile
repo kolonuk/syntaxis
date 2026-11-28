@@ -14,17 +14,22 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates git openssh-client curl wget jq ripgrep build-essential pkg-config \
       python3 python3-pip python3-venv python-is-python3 unzip zip less procps \
       poppler-utils tesseract-ocr tesseract-ocr-eng \
+      buildah crun \
     && pip3 install --break-system-packages --no-cache-dir uv \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=node /usr/local/ /usr/local/
 COPY --from=golang /usr/local/go /usr/local/go
 COPY --chmod=755 syntaxis-git-credential /usr/local/bin/syntaxis-git-credential
 COPY gitconfig /etc/gitconfig
+# building container images without a daemon or any privilege: see docs/configuration.md, Building images in a session
+COPY containers.conf storage.conf /etc/containers/
+COPY --chmod=755 syntaxis-build /usr/local/bin/syntaxis-build
 RUN groupadd --gid 10001 dev && useradd --uid 10001 --gid 10001 --home-dir /home/dev --shell /bin/bash dev \
     && mkdir -p /workspace && chown 10001:10001 /workspace
 ENV PATH=/usr/local/go/bin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
     HOME=/home/dev GOPATH=/workspace/.go GOCACHE=/tmp/go-build GOTOOLCHAIN=local \
-    NPM_CONFIG_CACHE=/tmp/npm PIP_CACHE_DIR=/tmp/pip UV_CACHE_DIR=/tmp/uv PIP_BREAK_SYSTEM_PACKAGES=1 GIT_TERMINAL_PROMPT=0
+    NPM_CONFIG_CACHE=/tmp/npm PIP_CACHE_DIR=/tmp/pip UV_CACHE_DIR=/tmp/uv PIP_BREAK_SYSTEM_PACKAGES=1 GIT_TERMINAL_PROMPT=0 \
+    TMPDIR=/tmp XDG_RUNTIME_DIR=/tmp/xdg-runtime CONTAINERS_STORAGE_CONF=/etc/containers/storage.conf
 USER 10001:10001
 WORKDIR /workspace
 CMD ["sleep", "infinity"]

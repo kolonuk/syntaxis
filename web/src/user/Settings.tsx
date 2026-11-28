@@ -30,6 +30,8 @@ interface Usage {
   monthly: { Used: number; Limit: number };
   sandbox_seconds: { Used: number; Limit: number };
   cpu_seconds?: { Used: number; Limit: number };
+  upload_bytes?: { Used: number; Limit: number };
+  uploads_off?: boolean;
 }
 
 export function UsagePanel() {
@@ -54,6 +56,17 @@ export function UsagePanel() {
             used={Math.round(u.cpu_seconds.Used / 60)}
             limit={Math.round(u.cpu_seconds.Limit / 60)}
           />
+        )}
+        {u.uploads_off ? (
+          <p className="muted">File uploads are switched off for your account.</p>
+        ) : (
+          u.upload_bytes && (
+            <Meter
+              label="Uploads today (MiB)"
+              used={Math.round(u.upload_bytes.Used / 1048576)}
+              limit={Math.round(u.upload_bytes.Limit / 1048576)}
+            />
+          )
         )}
         <p className="muted">
           {compact(u.daily.Used)} tokens used today. Quotas reset at midnight UTC.

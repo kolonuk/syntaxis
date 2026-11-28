@@ -31,7 +31,7 @@ Options (full list: `sh scripts/install.sh --help`):
 - `--version v1.2.3`: use published, version-pinned images instead of building from source.
 - `--auto-update`: update weekly, with a database backup and automatic rollback.
 
-Back up the master key (`SYNTAXIS_MASTER_KEY` in `.env`) separately. Stored secrets and 2FA settings cannot be recovered without it.
+Back up the master key (`SYNTAXIS_MASTER_KEY` in `.env`) separately; [back up and restore](backup-restore.md) covers the rest. Stored secrets and 2FA settings cannot be recovered without it.
 
 ## 2. Sign in as admin
 
@@ -125,6 +125,7 @@ These are the steps the installer automates:
 
 ## See also
 
+- [Back up and restore](backup-restore.md)
 - [Troubleshooting](pitfalls.md)
 - [Reverse proxy and TLS](pitfalls.md#reverse-proxy-and-tls) and [security](security.md)
 - [Configuration](configuration.md)

@@ -334,6 +334,8 @@ func checkSecurity(s *State, _ Thresholds) []Finding {
 	}
 	if !sc.MasterKeySet {
 		out = append(out, Finding{CheckID: CheckMasterKey, Severity: Error, Message: "No master key is set, so the secrets vault and 2FA secrets cannot be encrypted.", Fix: "Generate one with `syntaxis keygen` and set SYNTAXIS_MASTER_KEY or SYNTAXIS_MASTER_KEY_FILE."})
+	} else if sc.MasterKeyWrong {
+		out = append(out, Finding{CheckID: CheckMasterKey, Severity: Error, Message: "The master key is not the one this database was sealed with, so stored secrets and 2FA seeds cannot be read, and nothing that would store a secret is allowed so the data is not damaged.", Fix: "Put the original key back in SYNTAXIS_MASTER_KEY or SYNTAXIS_MASTER_KEY_FILE and restart. If the key is lost, the encrypted data cannot be recovered."})
 	} else if sc.MasterKeyInDataDir {
 		out = append(out, Finding{CheckID: CheckMasterKey, Severity: Warning, Message: "The master key file lives inside the data directory, so one backup or leak exposes both the data and the key.", Fix: "Store the key outside the data directory."})
 	}

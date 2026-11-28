@@ -1,0 +1,10 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Build a container image from a Dockerfile inside the sandbox, with no daemon and no privileges:
+#   syntaxis-build -t localhost/app:1 /workspace/app
+# Takes the arguments of `buildah build`. The image is kept in the workspace; write it out with
+#   buildah push localhost/app:1 oci-archive:/workspace/app.tar
+# Needs the sandbox network (a base image is pulled from its registry).
+# the image sets TMPDIR, XDG_RUNTIME_DIR and CONTAINERS_STORAGE_CONF; the first lives on a tmpfs
+mkdir -p "$XDG_RUNTIME_DIR" /workspace/.containers
+exec buildah build --isolation oci "$@"

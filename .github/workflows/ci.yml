@@ -258,8 +258,13 @@ jobs:
       - name: Playwright flows and accessibility (axe) against the installed instance
         run: |
           # the installer's single-use admin link lets the tests make a signed-in admin and user
-          export E2E_SETUP_TOKEN=$(grep -o '#setup=[A-Za-z0-9_-]*' install.log | head -1 | cut -d= -f2)
+          E2E_SETUP_TOKEN=$(grep -o '#setup=[A-Za-z0-9_-]*' install.log | head -1 | cut -d= -f2)
+          export E2E_SETUP_TOKEN
           cd web && npm ci && npx playwright install --with-deps chromium
+          # a stand-in model lets the session screen be tested with the real sandboxes of this machine
+          STAND_IN_DELAY_MS=3000 node e2e/stand-in-model.mjs 11499 &
+          host_ip=$(hostname -I | awk '{print $1}')
+          export E2E_MODEL_URL=http://$host_ip:11499
           npm run e2e
       - name: Lighthouse (accessibility, best practices, SEO, performance) against the installed instance
         run: |

@@ -11,14 +11,27 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sync/atomic"
 )
 
 const version byte = 1
 
+// ErrWrongMasterKey is returned by Seal on a vault that was locked because the master key is not the
+// one that sealed the data already in the database: writing with it would corrupt that data.
+var ErrWrongMasterKey = errors.New("vault: the master key does not match the one this database was sealed with")
+
 // Vault encrypts and decrypts small secrets with a master key.
 type Vault struct {
-	aead cipher.AEAD
+	aead   cipher.AEAD
+	locked atomic.Bool
 }
+
+// Lock makes every later Seal fail with ErrWrongMasterKey. Opening is unaffected (it simply fails
+// for what the key cannot open).
+func (v *Vault) Lock() { v.locked.Store(true) }
+
+// Locked reports whether Lock was called.
+func (v *Vault) Locked() bool { return v.locked.Load() }
 
 // New creates a Vault from a 32-byte key.
 func New(key []byte) (*Vault, error) {
@@ -48,6 +61,9 @@ func GenerateKey() (string, error) {
 // Seal encrypts plaintext. The associated data (e.g. owner + name) binds the
 // ciphertext to its row so it cannot be swapped between users.
 func (v *Vault) Seal(plaintext []byte, aad string) ([]byte, error) {
+	if v.locked.Load() {
+		return nil, ErrWrongMasterKey
+	}
 	nonce := make([]byte, v.aead.NonceSize())
 	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
 		return nil, err

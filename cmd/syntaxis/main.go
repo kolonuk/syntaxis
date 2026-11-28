@@ -489,10 +489,22 @@ func cmdServe() error {
 		return err
 	}
 	sec := &secrets.Service{Store: st, Vault: v}
+	// the key must be the one the database was sealed with; with a wrong key the server still starts, so
+	// the admin can read why on the Health page, but the vault refuses to seal anything new
+	keyStatus, err := secrets.CheckKey(context.Background(), st, v, true)
+	if err != nil {
+		return fmt.Errorf("checking the master key: %w", err)
+	}
+	if keyStatus == secrets.KeyWrong {
+		v.Lock()
+	}
 	// values saved in the admin app replace the environment's, so they are applied before anything is
 	// built from the configuration (the logger, the listeners, the limits)
 	warnings := settings.ApplyToConfig(context.Background(), cfg, st, server.SettingsSecrets{Svc: sec})
 	log := newLogger(cfg)
+	if keyStatus == secrets.KeyWrong {
+		log.Error("the master key is not the one this database was sealed with: stored secrets and 2FA seeds cannot be read and nothing that stores a secret will be accepted; put the original key back in SYNTAXIS_MASTER_KEY or SYNTAXIS_MASTER_KEY_FILE and restart")
+	}
 	for _, w := range warnings {
 		log.Warn("saved setting not applied", "err", w)
 	}
@@ -512,7 +524,9 @@ func cmdServe() error {
 		mm, _ := st.GetSetting(ctx, server.SettingMonthlyTokens, "0")
 		d, _ := strconv.ParseInt(dd, 10, 64)
 		m, _ := strconv.ParseInt(mm, 10, 64)
-		return quota.Defaults{DailyTokens: d, MonthlyTokens: m, MaxSessions: 3, RequestsPerMinute: 60, MaxParallelRequests: 2, SandboxSecondsDaily: 8 * 3600, CPUSecondsDaily: int64(cfg.CPUMinutesDaily) * 60, MaxSessionWallClock: 4 * time.Hour}
+		up, _ := st.GetSetting(ctx, server.SettingUploadDailyMB, "500")
+		upMB, _ := strconv.ParseInt(up, 10, 64)
+		return quota.Defaults{UploadMBDaily: upMB, DailyTokens: d, MonthlyTokens: m, MaxSessions: 3, RequestsPerMinute: 60, MaxParallelRequests: 2, SandboxSecondsDaily: 8 * 3600, CPUSecondsDaily: int64(cfg.CPUMinutesDaily) * 60, MaxSessionWallClock: 4 * time.Hour}
 	})
 	app := server.New(cfg, st, as, q, sec, ml, log)
 	// mail follows the settings in effect for each message, so a change in the admin app applies at once

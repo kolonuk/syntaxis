@@ -324,6 +324,7 @@ func TestSecurityChecks(t *testing.T) {
 		{"rotation", func(s *SecurityState) { s.RotationDays = 0 }, CheckRotation, Warning},
 		{"smtp", func(s *SecurityState) { s.SMTPConfigured = false }, CheckSMTP, Warning},
 		{"nokey", func(s *SecurityState) { s.MasterKeySet = false }, CheckMasterKey, Error},
+		{"wrongkey", func(s *SecurityState) { s.MasterKeyWrong = true }, CheckMasterKey, Error},
 		{"keyindata", func(s *SecurityState) { s.MasterKeyInDataDir = true }, CheckMasterKey, Warning},
 		{"https", func(s *SecurityState) { s.HTTPSDetected = false }, CheckHTTPS, Warning},
 		{"adminpub", func(s *SecurityState) { s.AdminListenPublic = true }, CheckAdminExposed, Error},

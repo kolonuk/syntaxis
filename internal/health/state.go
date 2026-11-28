@@ -94,6 +94,7 @@ type SecurityState struct {
 	SMTPConfigured     bool
 	MasterKeySet       bool
 	MasterKeyInDataDir bool
+	MasterKeyWrong     bool // the key cannot open data already in the database (a different key sealed it)
 	HTTPSDetected      bool
 	AdminListenPublic  bool
 	DefaultQuotasSet   bool

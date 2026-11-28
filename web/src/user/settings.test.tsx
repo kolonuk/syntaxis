@@ -6,7 +6,7 @@ import { ToastProvider } from "../ui/ui";
 import { Connections } from "./Connections";
 import { McpTools } from "./McpTools";
 import { CommandsEditor, HooksEditor, Notes, parseHooks } from "./AgentSettings";
-import { SETTINGS_GROUPS, Settings } from "./Settings";
+import { SETTINGS_GROUPS, Settings, UsagePanel } from "./Settings";
 import { ApiTokens } from "./ApiTokens";
 import { Files, FILES_POLL_MS } from "./Files";
 
@@ -80,6 +80,40 @@ describe("Settings navigation", () => {
     expect(within(nav).getByRole("button", { name: "Usage" }).getAttribute("aria-current")).toBe(
       "page",
     );
+  });
+});
+
+describe("Usage", () => {
+  it("shows today's uploads against the daily total, or that uploads are off", async () => {
+    api({
+      "GET /usage": {
+        daily: { Used: 0, Limit: 0 },
+        monthly: { Used: 0, Limit: 0 },
+        sandbox_seconds: { Used: 0, Limit: 0 },
+        upload_bytes: { Used: 3 * 1048576, Limit: 10 * 1048576 },
+      },
+    });
+    const { unmount } = render(
+      <ToastProvider>
+        <UsagePanel />
+      </ToastProvider>,
+    );
+    expect(await screen.findByText("Uploads today (MiB)")).toBeTruthy();
+    unmount();
+    api({
+      "GET /usage": {
+        daily: { Used: 0, Limit: 0 },
+        monthly: { Used: 0, Limit: 0 },
+        sandbox_seconds: { Used: 0, Limit: 0 },
+        uploads_off: true,
+      },
+    });
+    render(
+      <ToastProvider>
+        <UsagePanel />
+      </ToastProvider>,
+    );
+    expect(await screen.findByText("File uploads are switched off for your account.")).toBeTruthy();
   });
 });
 
@@ -356,15 +390,15 @@ describe("Files", () => {
     await screen.findByText("src/");
     expect(screen.queryByRole("button", { name: /refresh/i })).toBeNull();
     const all = screen.getByRole("link", {
-      name: "Download the whole workspace as a zip",
+      name: "Download workspace (zip)",
     }) as HTMLAnchorElement;
     expect(all.getAttribute("href")).toBe("/api/sessions/s1/files/zip?path=%2Fworkspace");
-    const dir = screen.getByRole("link", { name: "Download src as a zip" }) as HTMLAnchorElement;
+    const dir = screen.getByRole("link", { name: "Download zip of src" }) as HTMLAnchorElement;
     expect(dir.getAttribute("href")).toBe("/api/sessions/s1/files/zip?path=%2Fworkspace%2Fsrc");
     // a file has no folder zip
     names = ["src/", "a.txt"];
     await screen.findByText("a.txt", {}, { timeout: FILES_POLL_MS + 3000 });
-    expect(screen.queryByRole("link", { name: "Download a.txt as a zip" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Download zip of a.txt" })).toBeNull();
   }, 15000);
 });
 

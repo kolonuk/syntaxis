@@ -32,7 +32,7 @@ Risky means force pushes, deploys, cloud changes, `sudo`, deleting outside the w
 
 ## Sessions
 
-Sessions are named from the first exchange; rename them at any time. If an admin has set a helper model, it does this and other small jobs (see [configuration](configuration.md#providers-and-models)). An unused workspace is deleted after a warning email; the admin sets how long (default 30 days).
+Sessions are named from the first exchange; rename them at any time. If an admin has set a helper model, it does this and other small jobs, such as writing a commit message or a pull request's text when the agent leaves it out (see [configuration](configuration.md#providers-and-models)). An unused workspace is deleted after a warning email; the admin sets how long (default 30 days).
 
 ## Attachments
 

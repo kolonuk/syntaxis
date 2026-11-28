@@ -54,6 +54,8 @@ interface ModelOpt {
   external?: boolean;
 }
 
+const CURRENT_KEY = "syx-current-session";
+
 export const MODEL_NAMES_HELP = "https://huggingface.co/blog/moe";
 export const MODEL_QUANT_HELP = "https://huggingface.co/docs/hub/en/gguf";
 
@@ -275,7 +277,11 @@ function Shell({
   go: (p: string) => void;
 }) {
   const [sessions, setSessions] = useState<Session[] | null>(null);
-  const [current, setCurrent] = useState<string>("");
+  // the open session is kept for this tab, so a reload comes back to it
+  const [current, setCurrent] = useState<string>(() => sessionStorage.getItem(CURRENT_KEY) ?? "");
+  useEffect(() => {
+    sessionStorage.setItem(CURRENT_KEY, current);
+  }, [current]);
   const [view, setView] = useState<"chat" | "settings" | "automations" | "compare">("chat");
   const [creating, setCreating] = useState(false);
   const [batch, setBatch] = useState("");
@@ -306,6 +312,7 @@ function Shell({
     } catch {
       /* already signed out */
     }
+    sessionStorage.removeItem(CURRENT_KEY);
     clearUserData();
     if ("caches" in window)
       void caches

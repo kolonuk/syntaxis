@@ -8,17 +8,11 @@ Rules for contributors: no environment-specific values in the repo (use `example
 
 ## 1. Fixes and verification
 
-- [ ] Test and document building images inside a sandbox (no claim without a passing test).
 - [ ] **Check each release end to end (Easy to Medium).** For every release: install it on a fresh host (the VM suite does this: `SYX_INSTALL_VERSION=<tag> test/vm/vm.sh suite.sh`) and update an older install to it (`SYX_UPGRADE_TO=<tag> test/vm/vm.sh upgrade-test.sh`). v0.2.1 has passed both on the Linux distros the harness covers.
-- [ ] **Accessibility and mobile checks for the session screen (Medium).** Every admin screen and every settings screen is signed in and checked by axe on phone and desktop widths, light and dark. Still to do: the session screen (chat, Files, attachments, slash menu, task list), which needs a model and a working sandbox in the test instance, and a checklist for a new screen in `.claude/skills/check-the-web-app` that the ship-a-feature skill requires.
 
-- [ ] **Master key check at start-up (Easy).** A wrong master key is not noticed at start-up: secrets just fail to decrypt. Store a small encrypted canary and have `syntaxis doctor` and the Health page report a key that cannot open it.
-- [ ] **Per-user, per-level and per-group upload limits (Easy to Medium).** Uploads have a global switch, size and allowed kinds only. Add a daily upload total per user and let level and group policies lower or switch off uploads, like the other limits.
-- [ ] **Restore on a clean machine (Medium).** The restore was drilled on the real host, in a temporary data directory and on spare ports, and by a test comparing every table. A full restore on a clean virtual machine (volumes, master key and the update service) can now use the test VMs in `test/vm`, but has not been done.
 
 ## 2. Agent and workflow
 
-- [ ] More helper-model jobs. The helper (set per provider in the admin app) does session titles, summaries of long watch events and compaction of long conversations. Still on the session's own model: commit and pull-request messages and plan drafts. Compaction on the helper has no test because it needs a conversation longer than a model's window.
 
 ## 3. Not yet verified with the real thing
 

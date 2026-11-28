@@ -485,6 +485,10 @@ func (a *App) handleFileUpload(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, "file uploads are switched off by the administrator")
 		return
 	}
+	if u := a.user(r); u != nil && u.UploadsDisabled {
+		writeErr(w, http.StatusForbidden, "uploads are switched off for your account by the administrator")
+		return
+	}
 	s, ok := a.ownSession(w, r)
 	if !ok {
 		return
@@ -505,6 +509,14 @@ func (a *App) handleFileUpload(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("files can be up to %d MiB", limit.maxBytes>>20))
 		return
 	}
+	// the daily total counts what is already uploaded today plus this file
+	if u := a.user(r); u != nil {
+		if err := a.Quota.CheckUpload(r.Context(), u, int64(len(data))); err != nil {
+			_, _ = a.Store.AppendAudit(r.Context(), fmt.Sprintf("user:%d", u.ID), "file.upload_refused", "session:"+s.ID, fmt.Sprintf("%s: daily upload total", name))
+			writeErr(w, http.StatusTooManyRequests, err.Error())
+			return
+		}
+	}
 	if err := uploadcheck.Check(name, data, limit.kinds); err != nil {
 		_, _ = a.Store.AppendAudit(r.Context(), fmt.Sprintf("user:%d", principal(r).Account.ID), "file.upload_refused", "session:"+s.ID, fmt.Sprintf("%s: %v", name, err))
 		writeErr(w, http.StatusUnsupportedMediaType, err.Error())
@@ -520,6 +532,7 @@ func (a *App) handleFileUpload(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, err.Error())
 		return
 	}
+	_ = a.Quota.RecordUpload(r.Context(), principal(r).Account.ID, int64(len(data)))
 	a.fileAudit(r, "file.upload", s.ID, fmt.Sprintf("%s (%d bytes)", p, len(data)))
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "path": p, "name": name, "size": len(data)})
 }

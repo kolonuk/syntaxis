@@ -31,7 +31,7 @@ func TestOffByDefault(t *testing.T) {
 
 func TestRoutesOnlyHelperTasks(t *testing.T) {
 	s := snap("model-a", "model-b")
-	for _, task := range []Task{TaskTitle, TaskSummary, TaskCompaction} {
+	for _, task := range []Task{TaskTitle, TaskSummary, TaskCompaction, TaskCommit, TaskPR, TaskPlanDraft} {
 		if d := Decide(prof, s, task, "model-a"); !d.Routed || d.Model != "model-b" {
 			t.Errorf("%s: %+v", task, d)
 		}
