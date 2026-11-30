@@ -24,6 +24,7 @@ import { copyText } from "../lib/fences";
 import { commentsMessage, parseDiff } from "../lib/diff";
 import { ago } from "../lib/format";
 import { ShareDialog } from "./Shared";
+import { GradeBanner, SandboxAccessDialog, gradeLabel } from "./SandboxAccess";
 import { Files } from "./Files";
 import { RepoHooks } from "./RepoHooks";
 import type { Uploads } from "./hooks";
@@ -55,6 +56,9 @@ export interface Session {
   repo?: string;
   repo_branch?: string;
   environment?: { image: string; note: string };
+  /** The sandbox grade an administrator granted: "gvisor" (the default) or "docker". */
+  grade?: string;
+  grade_kvm?: boolean;
   id: string;
   title: string;
   model: string;
@@ -197,6 +201,7 @@ export function Chat({
   const [planDraft, setPlanDraft] = useState(session.plan_text ?? "");
   const [planFeedback, setPlanFeedback] = useState("");
   const [sharing, setSharing] = useState(false);
+  const [sandboxAccess, setSandboxAccess] = useState(false);
   const [answer, setAnswer] = useState("");
   const [ctx, setCtx] = useState<Ctx | null>(null);
   const [panel, setPanel] = useState("output");
@@ -642,6 +647,9 @@ export function Chat({
                 {session.repo} · {session.repo_branch}
               </Badge>
             )}
+            {session.grade && session.grade !== "gvisor" && (
+              <Badge tone="warn">{gradeLabel(session.grade, session.grade_kvm)}</Badge>
+            )}
             {session.environment?.note && (
               <span className="muted" title={session.environment.image || "default image"}>
                 {session.environment.note}
@@ -668,6 +676,9 @@ export function Chat({
             <Button variant="ghost" onClick={() => setSharing(true)}>
               Share
             </Button>
+            <Button variant="ghost" onClick={() => setSandboxAccess(true)}>
+              Sandbox
+            </Button>
             <Button variant="ghost" onClick={() => setConfirmDelete(true)}>
               Delete
             </Button>
@@ -680,6 +691,7 @@ export function Chat({
             </Button>
           </div>
         </div>
+        <GradeBanner grade={session.grade} kvm={session.grade_kvm} />
         {notice && (
           <div className="banner banner-info row" role="status">
             <span>{notice}</span>
@@ -1171,6 +1183,13 @@ export function Chat({
         >
           <Input label="Title" value={title} onChange={(e) => setTitle(e.target.value)} />
         </Modal>
+      )}
+      {sandboxAccess && (
+        <SandboxAccessDialog
+          sessionId={session.id}
+          onClose={() => setSandboxAccess(false)}
+          onChanged={onChanged}
+        />
       )}
       {sharing && (
         <ShareDialog

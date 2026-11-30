@@ -25,6 +25,7 @@ import { AuditTab } from "./AuditTab";
 import { ConfigTab } from "./ConfigTab";
 import { McpTab } from "./McpTab";
 import { BenchmarksTab, ProvidersTab } from "./ProvidersTab";
+import { SandboxTab } from "./SandboxTab";
 import { Table, tone, useLoad } from "./shared";
 import { UpdatesTab, type UpdateInfo } from "./UpdatesTab";
 import { SessionMessagesDialog, UserSettingsDialog } from "./UserSettings";
@@ -1192,6 +1193,7 @@ export function navGroups(updateAvailable: boolean): MenuGroup[] {
       items: [
         { id: "sessions", label: "Sessions" },
         { id: "egress", label: "Egress" },
+        { id: "sandbox", label: "Sandbox access" },
         { id: "settings", label: "Policies" },
       ],
     },
@@ -1275,6 +1277,7 @@ function Console({
           {tab === "sessions" && <SessionsTab />}
           {tab === "audit" && <AuditTab />}
           {tab === "egress" && <EgressTab />}
+          {tab === "sandbox" && <SandboxTab />}
           {tab === "settings" && <SettingsTab />}
           {tab === "config" && <ConfigTab />}
           {tab === "kill" && <KillTab />}

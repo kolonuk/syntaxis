@@ -171,4 +171,17 @@ test.describe("session screen", () => {
       });
     }
   }
+
+  test("the sandbox access dialog opens, names the default grade and is accessible", async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    await startSession(page);
+    await page.getByRole("button", { name: "Sandbox", exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByText(/runs in a gVisor sandbox/)).toBeVisible();
+    await scan(page, "sandbox access");
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await removeSession(page);
+  });
 });
