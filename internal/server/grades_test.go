@@ -265,6 +265,29 @@ func TestSandboxGradeStoredGrantIsIgnoredWhileTheSwitchesAreOff(t *testing.T) {
 	}
 }
 
+// A session that was fully autonomous is brought down to "ask before risky actions" when it is
+// granted more access; one that already asks keeps its level.
+func TestSandboxGradeGrantLowersFullAutonomy(t *testing.T) {
+	g := newGradeEnv(t)
+	g.switchOn(false)
+	ctx := context.Background()
+	if code, _, raw := g.usr.do("PATCH", "/api/sessions/"+g.sid, map[string]any{"autonomy": "full"}); code != 200 {
+		t.Fatalf("%d %s", code, raw)
+	}
+	_, req := g.ask(false)
+	g.adm.do("POST", "/api/grade-requests/"+req["id"].(string)+"/grant", map[string]any{})
+	if s, _ := g.e.st.GetChatSession(ctx, g.sid); s.Autonomy != "workspace" {
+		t.Fatalf("a granted session is still fully autonomous: %s", s.Autonomy)
+	}
+	g.adm.do("POST", "/api/sessions/"+g.sid+"/grade/revoke", nil)
+	g.usr.do("PATCH", "/api/sessions/"+g.sid, map[string]any{"autonomy": "ask"})
+	_, req = g.ask(false)
+	g.adm.do("POST", "/api/grade-requests/"+req["id"].(string)+"/grant", map[string]any{})
+	if s, _ := g.e.st.GetChatSession(ctx, g.sid); s.Autonomy != "ask" {
+		t.Fatalf("a stricter level was changed: %s", s.Autonomy)
+	}
+}
+
 // A grant belongs to one session. A branch of it, and any session created some other way, starts
 // on gVisor.
 func TestSandboxGradeIsNotInheritedByBranches(t *testing.T) {

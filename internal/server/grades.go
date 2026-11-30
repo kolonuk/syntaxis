@@ -12,6 +12,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/kolonuk/syntaxis/internal/agent"
 	"github.com/kolonuk/syntaxis/internal/sandbox"
 	"github.com/kolonuk/syntaxis/internal/store"
 )
@@ -316,6 +317,12 @@ func (a *App) adminGradeGrant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.dropSandbox(ctx, s) // the sandbox is rebuilt on the new grade at the next message
+	// a raised session starts at "ask before risky actions": a fully autonomous one is brought down
+	// (the user can raise it again, knowing what the session has)
+	if cur, err := a.Store.GetChatSession(ctx, s.ID); err == nil && cur.Autonomy == string(agent.Full) {
+		cur.Autonomy = string(agent.Workspace)
+		_ = a.Store.UpdateChatSession(ctx, *cur)
+	}
 	req.State, req.GrantedGrade, req.GrantedKVM, req.Note, req.DecidedBy, req.DecidedAt = "granted", grade, kvm, note, a.actor(r), a.Now().UTC()
 	_ = a.Store.UpdateGradeRequest(ctx, *req)
 	_, _ = a.Store.AppendAudit(ctx, a.actor(r), "grade.grant", "session:"+s.ID, fmt.Sprintf("%s kvm=%t user=%d", grade, kvm, s.UserID))
