@@ -12,7 +12,7 @@ It is not built for hostile users or the open internet. [gVisor](https://gvisor.
 
 ## What is enforced
 
-- **Sandboxes:** one gVisor container per session. Non-root, all capabilities dropped, read-only root, limits on memory, CPU and processes, only the owner's workspace mounted, no Docker socket. There is no fallback to plain `runc`.
+- **Sandboxes:** one gVisor container per session. Non-root, all capabilities dropped, read-only root, limits on memory, CPU and processes, only the owner's workspace mounted, no Docker socket. There is no fallback to plain `runc`. An administrator can grant one session the [Docker grade](#sandbox-grades), which is an ordinary container with the same hardening; it is off unless the deployment turns it on.
 - **People are kept apart:** admin and chat are separate apps with separate accounts. Nobody can register themselves. A user cannot see another user's sessions, secrets, connections or automations.
 - **Sign-in:** argon2id passwords, optional two-factor authentication (mandatory for admins), lockout, revocable sessions, CSRF protection.
 - **Secrets and connections:** encrypted at rest (AES-256-GCM), never shown again, never sent to the model, removed from output. They are read fresh for every command.
@@ -61,6 +61,38 @@ Limits: an allowed site that proxies traffic, or DNS over HTTPS, gets around dom
 ## The Docker socket
 
 The Syntaxis container never touches the Docker socket. A small proxy (`syntaxis docker-proxy`) does, and it refuses everything except creating, running and removing hardened gVisor sandboxes on the sandbox network. A compromised Syntaxis server could therefore run more sandboxes within the same limits, but not get a privileged container or the host filesystem.
+
+The proxy is also where the [Docker grade](#sandbox-grades) is allowed or not. With `SYNTAXIS_PROXY_ALLOW_DOCKER_GRADE` unset it refuses every container that is not gVisor, whatever the Syntaxis server asks for. With it set it also accepts hardened runc containers labelled as the Docker grade, and with `SYNTAXIS_PROXY_ALLOW_KVM` the one device `/dev/kvm` and the one group that owns it. Privileged containers, other devices, extra capabilities, host mounts and host namespaces stay refused.
+
+## Sandbox grades
+
+A **grade** says how much of the host a session's sandbox is given. **gVisor** is the default for every session. It puts a layer between the session and the host's kernel (the part of the operating system that every container on the machine shares), and it cannot run Docker or a virtual machine inside. The **Docker grade** is an ordinary container with the same limits, all capabilities dropped, a read-only root, no Docker socket and the same network rules. It shares the host's kernel, so it is weaker, and an administrator decides who gets it. With **/dev/kvm** a Docker-grade sandbox can also run fast virtual machines, which is how Syntaxis is tested inside Syntaxis.
+
+### Switch it on (administrator)
+
+1. In `.env` on the Docker host, set `SYNTAXIS_PROXY_ALLOW_DOCKER_GRADE=true`. For `/dev/kvm` also set `SYNTAXIS_PROXY_ALLOW_KVM=true` and `SYNTAXIS_SANDBOX_KVM_GID` to the group that owns it (`stat -c %g /dev/kvm`). The host must have `/dev/kvm` (`ls /dev/kvm`).
+2. Run `docker compose up -d` so the proxy and the server pick the settings up.
+3. In the admin app open Sessions & egress → Sandbox access and switch on "Let users ask for the Docker grade", and "Allow /dev/kvm" if you set it above.
+
+Until step 3 nobody can ask, and until step 1 a grant would be refused by the proxy.
+
+### Ask for it (user)
+
+1. Open the session and choose Sandbox.
+2. Choose whether you also need `/dev/kvm`, say why, and send the request. Only a person can send it: the model has no way to ask, and a sandbox cannot reach the app.
+3. When the administrator has decided, the dialog shows the answer and any note. A granted session shows the grade next to its title and a banner. Its sandbox is rebuilt on the new grade at your next message; the files in your workspace are kept.
+
+### Decide (administrator)
+
+The request shows the user, the session, the repository, the reason and what is asked for. You can grant it as asked, grant it without `/dev/kvm`, or refuse it with a note the user can read. Grant it only for a repository you trust: text the model reads could try to misuse the extra access.
+
+- A grant belongs to one session and has no time limit. It lasts until you remove it (Sandbox access → Remove access) or the session is deleted.
+- A branch of the session, a parallel attempt and an automation start on gVisor.
+- Granting lowers a fully autonomous session to "ask before risky actions". The user can raise it again.
+- Switching off "Let users ask…" removes every grant at once; switching off "/dev/kvm" removes the grants that had it. "Remove all extra access" does the same without changing the switches. The kill switch stops sandboxes of every grade.
+- The audit log records each request, withdrawal, grant, refusal, removal, setting change and each time a sandbox is started on a higher grade.
+
+The network rules, DNS rules and blocked ranges are the same for every grade. A Docker-grade sandbox shares the user's workspace volume with that user's gVisor sessions, so a file it writes there is seen by them.
 
 ## The terminal
 

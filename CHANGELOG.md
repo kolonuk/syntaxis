@@ -4,9 +4,10 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
-## [0.2.3] - 2026-11-30
+## [0.2.4] - 2026-11-30
 
 ### Added
+- **Sandbox grades.** Every session still starts in a gVisor sandbox. A user can ask their administrator, from the session (Sandbox), for the **Docker grade** for that one session: an ordinary container with the same limits, no capabilities and no Docker socket, which can also be given `/dev/kvm` to run virtual machines. The administrator reviews the request in the admin app (Sessions & egress → Sandbox access), grants it as asked, grants it without `/dev/kvm` or refuses it with a note, and can remove any grant at once. A grant has no time limit, belongs to one session (a branch, a parallel attempt or an automation starts on gVisor), shows a banner on the session, lowers a fully autonomous session to "ask before risky actions", and is audited. It is off until the deployment sets `SYNTAXIS_PROXY_ALLOW_DOCKER_GRADE=true` for the Docker proxy and an administrator switches it on (see [Sandbox grades](docs/security.md#sandbox-grades)).
 - **Master key check at start-up.** Syntaxis seals a small canary with the master key and opens it on every start. A wrong key is reported by `syntaxis doctor`, the Health page and the log, and every write of a secret is refused, so a wrong key can never overwrite or double-encrypt data.
 - **Upload limits.** A daily upload total per user, with level, group and user overrides and an off switch for each (Policies, levels and groups, Users → Edit). A new instance gets 500 MiB per user per day; set `upload_daily_mb` to 0 for no total. Settings → Usage shows today's uploads.
 - **Building images in a session.** The sandbox image includes `buildah` and `crun`; `syntaxis-build` builds a Dockerfile inside gVisor without the Docker socket (see Building images in a session in docs/configuration.md).

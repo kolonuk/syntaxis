@@ -28,6 +28,9 @@ Write-only values such as the mail password are stored encrypted as instance sec
 | `SYNTAXIS_SANDBOX_RUNTIME` | `runsc` | OCI runtime for sandboxes. Only gVisor runtimes are accepted |
 | `SYNTAXIS_SANDBOX_IMAGE` | `syntaxis-sandbox:latest` | Sandbox image |
 | `SYNTAXIS_SANDBOX_NETWORK` | `syntaxis-sandbox` | Dedicated Docker network |
+| `SYNTAXIS_PROXY_ALLOW_DOCKER_GRADE` | `false` | Read by the Docker proxy. `true` lets it accept sandboxes of the [Docker grade](security.md#sandbox-grades), which an administrator can then grant to a session |
+| `SYNTAXIS_PROXY_ALLOW_KVM` | `false` | Read by the Docker proxy. With the Docker grade, `true` also lets it pass `/dev/kvm` to a sandbox |
+| `SYNTAXIS_SANDBOX_KVM_GID` | read from `/dev/kvm` if the server can see it | The numeric group that owns `/dev/kvm` on the Docker host (`stat -c %g /dev/kvm`). Added to the sandbox user's groups when `/dev/kvm` is granted |
 | `SYNTAXIS_EGRESS_MODE` | `open` | `open`, `allowlist` or `none`. Overridable per user in the admin app |
 | `SYNTAXIS_EGRESS_ALLOWLIST` | – | Comma-separated hostnames or CIDRs, used in `allowlist` mode |
 | `SYNTAXIS_FIREWALL_TOKEN` | set by the installer | Shared secret for the host services (firewall sync and update service, `/internal/*` on the admin listener). Without it the DNS resolver applies a user's egress mode but the host firewall does not |
