@@ -77,18 +77,37 @@ func (m *Manager) Create(ctx context.Context, userID int64, sessionID string, en
 // CreateWithImage is Create with an image other than the default. The caller must have checked that
 // the image is one the admin approved: it is not validated here.
 func (m *Manager) CreateWithImage(ctx context.Context, image string, userID int64, sessionID string, env map[string]string, networkDisabled bool) (string, error) {
+	return m.CreateGrade(ctx, Options{}, image, userID, sessionID, env, networkDisabled)
+}
+
+// CreateGrade is CreateWithImage on a chosen grade. The caller must have checked that an
+// administrator granted the grade to this session: it is not validated here.
+func (m *Manager) CreateGrade(ctx context.Context, o Options, image string, userID int64, sessionID string, env map[string]string, networkDisabled bool) (string, error) {
 	m.mu.Lock()
 	killed := m.killed || m.killedUsers[userID]
 	m.mu.Unlock()
 	if killed {
 		return "", ErrKilled
 	}
-	ok, err := m.RT.HasRuntime(ctx, m.Cfg.Runtime)
+	grade, err := ParseGrade(string(o.Grade))
 	if err != nil {
-		return "", fmt.Errorf("check runtime: %w", err)
+		return "", fmt.Errorf("%w: %w", ErrBadSpec, err)
 	}
-	if !ok {
-		return "", ErrNoRuntime
+	if grade == GradeGVisor {
+		// gVisor must be registered: Syntaxis never falls back to runc for a default session
+		ok, err := m.RT.HasRuntime(ctx, m.Cfg.Runtime)
+		if err != nil {
+			return "", fmt.Errorf("check runtime: %w", err)
+		}
+		if !ok {
+			return "", ErrNoRuntime
+		}
+	} else if rt := m.Cfg.DockerRuntime; rt != "" {
+		if ok, err := m.RT.HasRuntime(ctx, rt); err != nil {
+			return "", fmt.Errorf("check runtime: %w", err)
+		} else if !ok {
+			return "", fmt.Errorf("sandbox: the %q runtime is not registered with Docker", rt)
+		}
 	}
 	if image == "" {
 		image = m.Cfg.Image
@@ -109,7 +128,7 @@ func (m *Manager) CreateWithImage(ctx context.Context, image string, userID int6
 	if err := m.ensureDNS(ctx, cfg.DNS); err != nil {
 		return "", fmt.Errorf("configure sandbox DNS: %w", err)
 	}
-	spec, err := BuildSpec(cfg, userID, sessionID, env, networkDisabled)
+	spec, err := BuildSpecFor(cfg, o, userID, sessionID, env, networkDisabled)
 	if err != nil {
 		return "", err
 	}

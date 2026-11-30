@@ -165,6 +165,7 @@ func (d *Docker) Create(ctx context.Context, s Spec) (string, error) {
 		ReadonlyRootfs: s.ReadOnlyRootFS,
 		CapDrop:        s.CapDrop,
 		CapAdd:         s.CapAdd,
+		GroupAdd:       s.GroupAdd,
 		SecurityOpt:    s.SecurityOpt,
 		Tmpfs:          s.Tmpfs,
 		Mounts:         mounts,
@@ -172,6 +173,7 @@ func (d *Docker) Create(ctx context.Context, s Spec) (string, error) {
 		Init:           &init,
 		ShmSize:        s.ShmBytes,
 		Resources: container.Resources{
+			Devices:    deviceMappings(s.Devices),
 			Memory:     s.MemoryBytes,
 			MemorySwap: s.MemorySwap,
 			NanoCPUs:   s.NanoCPUs,
@@ -197,6 +199,16 @@ func (d *Docker) Create(ctx context.Context, s Spec) (string, error) {
 		return "", err
 	}
 	return resp.ID, nil
+}
+
+// deviceMappings turns the validated device paths into Docker device mappings. Validate has
+// already limited them to /dev/kvm.
+func deviceMappings(paths []string) []container.DeviceMapping {
+	var out []container.DeviceMapping
+	for _, p := range paths {
+		out = append(out, container.DeviceMapping{PathOnHost: p, PathInContainer: p, CgroupPermissions: "rwm"})
+	}
+	return out
 }
 
 func mapNotFound(err error) error {

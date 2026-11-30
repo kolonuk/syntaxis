@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -116,6 +117,80 @@ func TestIntegrationForkBombContainedByPidsLimit(t *testing.T) {
 	}
 }
 
+// The docker grade is an ordinary runc container, hardened the same way: no capabilities, a
+// read-only root, a non-root user, no sockets and no devices unless /dev/kvm was asked for.
+func TestIntegrationDockerGradeIsHardened(t *testing.T) {
+	m, d := integrationManager(t)
+	ctx := context.Background()
+	const uid = 910010
+	id, err := m.CreateGrade(ctx, Options{Grade: GradeDocker}, "", uid, "it-dockergrade", nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = m.Destroy(ctx, "it-dockergrade", id); _ = d.RemoveVolume(ctx, WorkspaceVolume(uid)) })
+	sh := func(script string) ExecResult {
+		r, err := m.Exec(ctx, "it-dockergrade", id, ExecSpec{Cmd: []string{"sh", "-c", script}, Timeout: 30 * time.Second})
+		if err != nil && !errors.Is(err, ErrTimeout) {
+			t.Fatal(err)
+		}
+		return r
+	}
+	if out, err := exec.Command("docker", "inspect", "-f", "{{.HostConfig.Runtime}}|{{index .Config.Labels \"io.syntaxis.grade\"}}", id).Output(); err != nil || strings.TrimSpace(string(out)) != "runc|docker" {
+		t.Fatalf("the container is not a runc docker-grade container: %q %v", out, err)
+	}
+	if r := sh("id -u"); strings.TrimSpace(r.Stdout) != "10001" {
+		t.Fatalf("not the non-root user: %q", r.Stdout)
+	}
+	if r := sh("echo x > /etc/syntaxis-test"); r.ExitCode == 0 {
+		t.Fatal("root filesystem is writable")
+	}
+	if r := sh("awk '/^CapEff/ {print $2}' /proc/self/status"); strings.Trim(strings.TrimSpace(r.Stdout), "0") != "" {
+		t.Fatalf("the sandbox has effective capabilities: %q", r.Stdout)
+	}
+	if r := sh("grep -q NoNewPrivs:.1 /proc/self/status"); r.ExitCode != 0 {
+		t.Fatal("no-new-privileges is not set")
+	}
+	if r := sh("mount -t tmpfs x /mnt"); r.ExitCode == 0 {
+		t.Fatal("the sandbox can mount filesystems")
+	}
+	if r := sh("test -e /dev/kvm"); r.ExitCode == 0 {
+		t.Fatal("/dev/kvm is present although it was not granted")
+	}
+	if r := sh("test -e /var/run/docker.sock"); r.ExitCode == 0 {
+		t.Fatal("a docker socket is present")
+	}
+	if r := sh("echo alice > /workspace/secret.txt && cat /workspace/secret.txt"); strings.TrimSpace(r.Stdout) != "alice" {
+		t.Fatalf("workspace not writable: %+v", r)
+	}
+}
+
+// With the kvm grant the unprivileged sandbox user can open /dev/kvm, and nothing else changes.
+func TestIntegrationDockerGradeKVM(t *testing.T) {
+	fi, err := os.Stat(KVMDevice)
+	if err != nil || fi.Mode()&os.ModeCharDevice == 0 {
+		t.Skip("NOT TESTED: this host has no /dev/kvm")
+	}
+	m, d := integrationManager(t)
+	ctx := context.Background()
+	if gid := kvmGroupOf(fi); gid != "" {
+		m.Cfg.KVMGroup = gid
+	}
+	const uid = 910011
+	id, err := m.CreateGrade(ctx, Options{Grade: GradeDocker, KVM: true}, "", uid, "it-dockerkvm", nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = m.Destroy(ctx, "it-dockerkvm", id); _ = d.RemoveVolume(ctx, WorkspaceVolume(uid)) })
+	r, err := m.Exec(ctx, "it-dockerkvm", id, ExecSpec{Cmd: []string{"sh", "-c", "exec 3<>/dev/kvm && echo open; awk '/^CapEff/ {print $2}' /proc/self/status"}, Timeout: 30 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := strings.Fields(r.Stdout)
+	if len(out) != 2 || out[0] != "open" || strings.Trim(out[1], "0") != "" {
+		t.Fatalf("the sandbox user could not open /dev/kvm, or has capabilities: %+v", r)
+	}
+}
+
 // Egress enforcement against the real firewall. Needs nft and passwordless
 // sudo (CI runners and the dev host have both); set SYNTAXIS_IT_EGRESS=1 to run.
 func TestIntegrationEgressBlocksLANHostMetadataSMTP(t *testing.T) {
@@ -160,10 +235,18 @@ func TestIntegrationEgressBlocksLANHostMetadataSMTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = m.Destroy(ctx, "it-egress", id); _ = d.RemoveVolume(ctx, WorkspaceVolume(uid)) })
-	reach := func(target string) bool {
-		r, _ := m.Exec(ctx, "it-egress", id, ExecSpec{Cmd: []string{"sh", "-c", "curl -s -m 5 -o /dev/null " + target}, Timeout: 20 * time.Second})
+	// the docker grade shares the network, so it gets exactly the same rules
+	const uidD = 910012
+	idD, err := m.CreateGrade(ctx, Options{Grade: GradeDocker}, "", uidD, "it-egress-docker", nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = m.Destroy(ctx, "it-egress-docker", idD); _ = d.RemoveVolume(ctx, WorkspaceVolume(uidD)) })
+	reachFrom := func(session, cid, target string) bool {
+		r, _ := m.Exec(ctx, session, cid, ExecSpec{Cmd: []string{"sh", "-c", "curl -s -m 5 -o /dev/null " + target}, Timeout: 20 * time.Second})
 		return r.ExitCode == 0
 	}
+	reach := func(target string) bool { return reachFrom("it-egress", id, target) }
 	// a second sandbox on the same network must not be reachable from the first
 	const uid2 = 910006
 	id2, err := m.Create(ctx, uid2, "it-egress-2", nil, false)
@@ -176,6 +259,9 @@ func TestIntegrationEgressBlocksLANHostMetadataSMTP(t *testing.T) {
 	time.Sleep(2 * time.Second)
 	if r, _ := m.Exec(ctx, "it-egress", id, ExecSpec{Cmd: []string{"sh", "-c", "curl -s -m 4 -o /dev/null http://" + ip2 + ":8000/"}, Timeout: 20 * time.Second}); r.ExitCode == 0 {
 		t.Errorf("sandbox A reached sandbox B (%s) on the shared network", ip2)
+	}
+	if reachFrom("it-egress-docker", idD, "http://"+ip2+":8000/") {
+		t.Errorf("a docker-grade sandbox reached sandbox B (%s) on the shared network", ip2)
 	}
 	if !reach("http://1.1.1.1/") {
 		t.Skip("no internet from the sandbox on this host")
@@ -211,6 +297,9 @@ func TestIntegrationEgressBlocksLANHostMetadataSMTP(t *testing.T) {
 		before := accepted.Load()
 		if reach(target) || accepted.Load() != before {
 			t.Errorf("%s (%s) is reachable from the sandbox", name, target)
+		}
+		if reachFrom("it-egress-docker", idD, target) || accepted.Load() != before {
+			t.Errorf("%s (%s) is reachable from a docker-grade sandbox", name, target)
 		}
 	}
 	// The host runs other applications: an ordinary container on Docker's default bridge
@@ -417,4 +506,12 @@ func TestIntegrationMonitorWarnsWhenTheWorkspaceIsOverItsLimitAndKeepsRunning(t 
 	if ci, err := d.Inspect(ctx, id); err != nil || !ci.Running {
 		t.Fatalf("an over-limit workspace must keep running: %+v %v", ci, err)
 	}
+}
+
+// kvmGroupOf returns the numeric owning group of /dev/kvm, or "" when it cannot be read.
+func kvmGroupOf(fi os.FileInfo) string {
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+		return strconv.FormatUint(uint64(st.Gid), 10)
+	}
+	return ""
 }

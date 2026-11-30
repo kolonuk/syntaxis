@@ -19,10 +19,46 @@ const (
 	LabelUser    = "io.syntaxis.user"
 	LabelSession = "io.syntaxis.session"
 	LabelCreated = "io.syntaxis.created"
+	// LabelGrade records the sandbox grade the container was started with.
+	LabelGrade = "io.syntaxis.grade"
 	// LabelHelper marks the short-lived, never-started container used to write a file
 	// into a volume. The Docker proxy refuses to start it.
 	LabelHelper = "io.syntaxis.helper"
 )
+
+// Grade is how much of the host a sandbox is given. Every session starts on GradeGVisor; a higher
+// grade is granted by an administrator for one session (see the todo) and is never chosen by the
+// model or by the session itself.
+type Grade string
+
+const (
+	// GradeGVisor is the default: a gVisor (runsc) container with a user-space kernel.
+	GradeGVisor Grade = "gvisor"
+	// GradeDocker is an ordinary runc container with the same hardening (all capabilities dropped,
+	// default seccomp, no-new-privileges, read-only root, no sockets). It shares the host kernel, so
+	// it is the weakest grade. It may be given /dev/kvm so QEMU runs at full speed.
+	GradeDocker Grade = "docker"
+)
+
+// KVMDevice is the only host device any grade may be given.
+const KVMDevice = "/dev/kvm"
+
+// ParseGrade reads a grade name. The empty string is the default grade.
+func ParseGrade(s string) (Grade, error) {
+	switch Grade(s) {
+	case "", GradeGVisor:
+		return GradeGVisor, nil
+	case GradeDocker:
+		return GradeDocker, nil
+	}
+	return "", fmt.Errorf("unknown sandbox grade %q", s)
+}
+
+// Options are the per-session choices that are not part of the instance-wide Config.
+type Options struct {
+	Grade Grade // empty means GradeGVisor
+	KVM   bool  // GradeDocker only: pass /dev/kvm through
+}
 
 // WorkspacePath is where the user's workspace volume is mounted.
 const WorkspacePath = "/workspace"
@@ -50,6 +86,11 @@ type Config struct {
 	User    string // non-root uid:gid inside the container
 	Limits  Limits
 	DNS     []string // Syntaxis resolver address(es); sandboxes never get other DNS
+	// DockerRuntime is the OCI runtime of GradeDocker. Empty is Docker's default (runc).
+	DockerRuntime string
+	// KVMGroup is the numeric group id that owns /dev/kvm on the host. It is added to the sandbox
+	// user's groups when /dev/kvm is passed through, so the unprivileged user can open it.
+	KVMGroup string
 }
 
 // DefaultConfig fills defaults.
@@ -62,6 +103,7 @@ type Spec struct {
 	Name            string
 	Image           string
 	Runtime         string
+	Grade           Grade
 	User            string
 	Cmd             []string
 	Env             []string
@@ -73,6 +115,8 @@ type Spec struct {
 	ReadOnlyRootFS  bool
 	CapDrop         []string
 	CapAdd          []string
+	Devices         []string // host device paths passed through (only KVMDevice, GradeDocker only)
+	GroupAdd        []string // numeric extra groups for the sandbox user (only the KVM group)
 	SecurityOpt     []string
 	Privileged      bool
 	PidsLimit       int64
@@ -94,6 +138,8 @@ type Mount struct {
 	Subpath  string // mount only this path of the volume (a file)
 }
 
+var gidRe = regexp.MustCompile(`^[0-9]{1,10}$`)
+
 var volRe = regexp.MustCompile(`^syntaxis-ws-u[0-9]+$`)
 
 // WorkspaceVolume is the per-user workspace volume name.
@@ -109,23 +155,44 @@ func sanitize(s string) string { return sanRe.ReplaceAllString(s, "_") }
 // ErrBadSpec is returned when a spec violates isolation invariants.
 var ErrBadSpec = errors.New("sandbox: spec violates isolation policy")
 
-// BuildSpec builds the hardened spec for a session. env must already be
-// redaction-safe (it carries only short-lived credentials the user chose to
-// inject); the LLM server address and provider keys are never included.
+// BuildSpec builds the hardened spec for a session on the default grade (gVisor). env must already
+// be redaction-safe (it carries only short-lived credentials the user chose to inject); the LLM
+// server address and provider keys are never included.
 func BuildSpec(c Config, userID int64, sessionID string, env map[string]string, networkDisabled bool) (Spec, error) {
-	if c.Runtime == "" {
-		return Spec{}, fmt.Errorf("%w: no runtime configured (gVisor runsc is required)", ErrBadSpec)
+	return BuildSpecFor(c, Options{}, userID, sessionID, env, networkDisabled)
+}
+
+// BuildSpecFor is BuildSpec for a chosen grade. The caller must already have checked that the
+// session was granted the grade: this function only guarantees the spec is hardened for it.
+func BuildSpecFor(c Config, o Options, userID int64, sessionID string, env map[string]string, networkDisabled bool) (Spec, error) {
+	grade, err := ParseGrade(string(o.Grade))
+	if err != nil {
+		return Spec{}, fmt.Errorf("%w: %w", ErrBadSpec, err)
+	}
+	runtime := c.Runtime
+	switch grade {
+	case GradeGVisor:
+		if o.KVM {
+			return Spec{}, fmt.Errorf("%w: /dev/kvm is only available on the docker grade", ErrBadSpec)
+		}
+		if c.Runtime == "" {
+			return Spec{}, fmt.Errorf("%w: no runtime configured (gVisor runsc is required)", ErrBadSpec)
+		}
+	case GradeDocker:
+		runtime = c.DockerRuntime
 	}
 	s := Spec{
 		Name:    ContainerName(sessionID),
 		Image:   c.Image,
-		Runtime: c.Runtime,
+		Runtime: runtime,
+		Grade:   grade,
 		User:    c.User,
 		Cmd:     []string{"sleep", "infinity"},
 		Labels: map[string]string{
 			LabelManaged: "true",
 			LabelUser:    fmt.Sprint(userID),
 			LabelSession: sessionID,
+			LabelGrade:   string(grade),
 		},
 		Network: c.Network,
 		DNS:     c.DNS,
@@ -158,6 +225,12 @@ func BuildSpec(c Config, userID int64, sessionID string, env map[string]string, 
 	if len(c.DNS) > 0 {
 		s.Mounts = append(s.Mounts, Mount{Volume: DNSVolume, Target: "/etc/resolv.conf", ReadOnly: true, Subpath: "resolv.conf"})
 	}
+	if o.KVM {
+		s.Devices = []string{KVMDevice}
+		if c.KVMGroup != "" {
+			s.GroupAdd = []string{c.KVMGroup}
+		}
+	}
 	s.Env = append(s.Env, "HOME=/home/dev", "WORKSPACE="+WorkspacePath)
 	return s, Validate(s, userID)
 }
@@ -165,8 +238,33 @@ func BuildSpec(c Config, userID int64, sessionID string, env map[string]string, 
 // Validate enforces isolation invariants on any spec before it reaches Docker.
 func Validate(s Spec, ownerID int64) error {
 	var errs []string
-	if s.Runtime != "runsc" && !strings.HasPrefix(s.Runtime, "runsc") {
-		errs = append(errs, "runtime must be gVisor (runsc)")
+	switch s.Grade {
+	case "", GradeGVisor:
+		if s.Runtime != "runsc" && !strings.HasPrefix(s.Runtime, "runsc") {
+			errs = append(errs, "runtime must be gVisor (runsc)")
+		}
+		if len(s.Devices) > 0 || len(s.GroupAdd) > 0 {
+			errs = append(errs, "devices and extra groups are only allowed on the docker grade")
+		}
+	case GradeDocker:
+		if s.Runtime != "" && s.Runtime != "runc" {
+			errs = append(errs, "the docker grade runs on Docker's default runtime (runc)")
+		}
+		for _, d := range s.Devices {
+			if d != KVMDevice {
+				errs = append(errs, fmt.Sprintf("device %q is forbidden: only %s may be passed through", d, KVMDevice))
+			}
+		}
+		if len(s.Devices) == 0 && len(s.GroupAdd) > 0 {
+			errs = append(errs, "extra groups are only allowed with /dev/kvm")
+		}
+		for _, g := range s.GroupAdd {
+			if !gidRe.MatchString(g) || g == "0" {
+				errs = append(errs, fmt.Sprintf("extra group %q must be a non-zero numeric group id", g))
+			}
+		}
+	default:
+		errs = append(errs, fmt.Sprintf("unknown sandbox grade %q", s.Grade))
 	}
 	if s.Privileged {
 		errs = append(errs, "privileged is forbidden")
