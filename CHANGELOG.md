@@ -4,6 +4,8 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-11-30
+
 ### Added
 - **Master key check at start-up.** Syntaxis seals a small canary with the master key and opens it on every start. A wrong key is reported by `syntaxis doctor`, the Health page and the log, and every write of a secret is refused, so a wrong key can never overwrite or double-encrypt data.
 - **Upload limits.** A daily upload total per user, with level, group and user overrides and an off switch for each (Policies, levels and groups, Users → Edit). A new instance gets 500 MiB per user per day; set `upload_daily_mb` to 0 for no total. Settings → Usage shows today's uploads.
@@ -14,16 +16,14 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ### Changed
 - **MCP servers use only the user's own credentials.** An approval names the credentials a server needs and each user supplies theirs under Settings → Tools (from one of their connections, or a value stored in their own vault). A server stays off for a user until all are set. The admin "Shared credentials" screen and the admin secrets routes are gone: an instance secret is never sent to an MCP server. Servers that used a shared credential need each user's own value after the update; the admin sees a notice listing them.
+- Choosing a repository (new session, notes, automations) is two dropdowns: the git provider, then the repository, with "Create a new repository…" at the end of the list.
+- The browser tests sign in and open every admin screen and every settings screen, in light and dark and on a phone width, checking the layout and accessibility.
 
 ### Fixed
 - Reloading the page returned to the session list; the open session is remembered for the tab.
 - The Files zip links had spoken names that did not contain their visible text.
 - Cloudflare connections accept a token made under an account: enter the account ID with it. Before, only a token made under My Profile was accepted.
 - The admin users table no longer makes the page wider than a phone, and the log and command boxes on admin screens can be scrolled from the keyboard.
-
-### Changed
-- Choosing a repository (new session, notes, automations) is two dropdowns: the git provider, then the repository, with "Create a new repository…" at the end of the list.
-- The browser tests sign in and open every admin screen and every settings screen, in light and dark and on a phone width, checking the layout and accessibility.
 
 ## [0.2.2] - 2026-11-26
 
