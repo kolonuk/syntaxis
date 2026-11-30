@@ -243,6 +243,7 @@ var Defs = []Def{
 	{Key: "sandbox_runtime", Env: "SYNTAXIS_SANDBOX_RUNTIME", Group: "deployment", Label: "Sandbox runtime", Kind: Text, Default: "runsc", Locked: true},
 	{Key: "sandbox_image", Env: "SYNTAXIS_SANDBOX_IMAGE", Group: "deployment", Label: "Sandbox image", Kind: Text, Default: "syntaxis-sandbox:latest", Locked: true},
 	{Key: "sandbox_network", Env: "SYNTAXIS_SANDBOX_NETWORK", Group: "deployment", Label: "Sandbox network", Kind: Text, Default: "syntaxis-sandbox", Locked: true},
+	{Key: "sandbox_kvm_gid", Env: "SYNTAXIS_SANDBOX_KVM_GID", Group: "deployment", Label: "Group that owns /dev/kvm (for the Docker grade)", Kind: Text, Default: "", Locked: true},
 	{Key: "dns_listen", Env: "SYNTAXIS_DNS_LISTEN", Group: "deployment", Label: "Sandbox DNS resolver address", Kind: Text, Locked: true},
 	{Key: "dns_upstream", Env: "SYNTAXIS_DNS_UPSTREAM", Group: "deployment", Label: "DNS upstream", Kind: Text, Locked: true},
 	{Key: "dns_fallback", Env: "SYNTAXIS_DNS_FALLBACK", Group: "deployment", Label: "DNS fallback", Kind: Text, Default: "1.1.1.1", Locked: true},

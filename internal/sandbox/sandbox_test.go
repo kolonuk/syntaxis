@@ -264,7 +264,7 @@ func TestValidateRejectsEachDockerGradeViolation(t *testing.T) {
 		"seccomp off":         func(s *Spec) { s.SecurityOpt = []string{"no-new-privileges:true", "seccomp=unconfined"} },
 		"apparmor off":        func(s *Spec) { s.SecurityOpt = []string{"no-new-privileges:true", "apparmor=unconfined"} },
 		"root user":           func(s *Spec) { s.User = "0:0" },
-		"other runtime":       func(s *Spec) { s.Runtime = "nvidia" },
+		"other runtime":       func(s *Spec) { s.Runtime = "custom-runtime" },
 		"gvisor runtime name": func(s *Spec) { s.Runtime = "runsc" },
 		"disk device":         func(s *Spec) { s.Devices = []string{"/dev/sda"} },
 		"memory device":       func(s *Spec) { s.Devices = []string{"/dev/mem"} },

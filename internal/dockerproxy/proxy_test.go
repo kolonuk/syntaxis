@@ -489,7 +489,7 @@ func TestDockerGradeStaysHardened(t *testing.T) {
 		"two groups with kvm": func(b map[string]any) {
 			hc(b)["Devices"], hc(b)["GroupAdd"] = kvm, []string{"993", "994"}
 		},
-		"other runtime": func(b map[string]any) { hc(b)["Runtime"] = "nvidia" },
+		"other runtime": func(b map[string]any) { hc(b)["Runtime"] = "custom-runtime" },
 		"unknown grade": func(b map[string]any) { b["Labels"].(map[string]string)["io.syntaxis.grade"] = "vm" },
 		"host network":  func(b map[string]any) { hc(b)["NetworkMode"] = "host" },
 		"host pid":      func(b map[string]any) { hc(b)["PidMode"] = "host" },
