@@ -83,6 +83,9 @@ type Docker struct {
 	Runtime string
 	Image   string
 	Network string
+	// KVMGID is the numeric group id that owns /dev/kvm on the Docker host. It is added to the
+	// sandbox user's groups when an administrator grants /dev/kvm. Empty: read from /dev/kvm here.
+	KVMGID string
 }
 
 // ProxyAuth configures optional trusted reverse-proxy header authentication.
@@ -146,6 +149,7 @@ func LoadFrom(get Getenv) (*Config, error) {
 		Runtime: str(get, "SYNTAXIS_SANDBOX_RUNTIME", "runsc"),
 		Image:   str(get, "SYNTAXIS_SANDBOX_IMAGE", "syntaxis-sandbox:latest"),
 		Network: str(get, "SYNTAXIS_SANDBOX_NETWORK", "syntaxis-sandbox"),
+		KVMGID:  get("SYNTAXIS_SANDBOX_KVM_GID"),
 	}
 	c.ProxyAuth = ProxyAuth{
 		Enabled: boolean(get, "SYNTAXIS_PROXY_AUTH_ENABLED", false),

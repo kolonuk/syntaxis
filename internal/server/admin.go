@@ -141,6 +141,14 @@ func (a *App) AdminHandler() http.Handler {
 			r.Delete("/mcp/requests/{id}", a.adminMCPRequestDismiss)
 			r.Delete("/mcp/shared-notice", a.adminMCPSharedNoticeDismiss)
 
+			r.Get("/sandbox-grades", a.adminGradeSettingsGet)
+			r.Put("/sandbox-grades", a.adminGradeSettingsPut)
+			r.Post("/sandbox-grades/revoke-all", a.adminGradeRevokeAll)
+			r.Get("/grade-requests", a.adminGradeRequests)
+			r.Post("/grade-requests/{id}/grant", a.adminGradeGrant)
+			r.Post("/grade-requests/{id}/refuse", a.adminGradeRefuse)
+			r.Post("/sessions/{id}/grade/revoke", a.adminGradeRevoke)
+
 			r.Get("/sessions", a.adminSessions)
 			r.Get("/sessions/{id}/messages", a.adminMessages)
 			r.Get("/audit", a.adminAudit)

@@ -277,6 +277,37 @@ type ChatSession struct {
 	BatchID string
 	// Image is the sandbox image this session runs in ("" = the default); EnvNote says why.
 	Image, EnvNote string
+	// Grade is the sandbox grade an administrator granted this session: "gvisor" (the default),
+	// "docker". GradeKVM says /dev/kvm was granted with it. Only SetSessionGrade changes them, so
+	// updating a session can never raise or lower its grade by accident.
+	Grade    string
+	GradeKVM bool
+}
+
+// GradeRequest is a user's request for a higher sandbox grade for one session, and what an
+// administrator decided.
+type GradeRequest struct {
+	ID        string
+	SessionID string
+	UserID    int64
+	Grade     string
+	KVM       bool
+	Reason    string
+	// State is open, granted, refused, withdrawn or revoked.
+	State        string
+	GrantedGrade string
+	GrantedKVM   bool
+	Note         string // the administrator's note
+	DecidedBy    string
+	CreatedAt    time.Time
+	DecidedAt    time.Time
+}
+
+// GradeRequestFilter narrows ListGradeRequests; zero fields match everything.
+type GradeRequestFilter struct {
+	UserID    int64
+	SessionID string
+	State     string
 }
 
 // MemoryNote is a note the agent keeps across sessions.
@@ -469,6 +500,12 @@ type Store interface {
 	ListAllChatSessions(ctx context.Context) ([]ChatSession, error)
 	UpdateChatSession(ctx context.Context, s ChatSession) error
 	DeleteChatSession(ctx context.Context, id string) error
+	// SetSessionGrade is the only way a session's sandbox grade changes.
+	SetSessionGrade(ctx context.Context, id, grade string, kvm bool) error
+	CreateGradeRequest(ctx context.Context, r GradeRequest) error
+	GetGradeRequest(ctx context.Context, id string) (*GradeRequest, error)
+	ListGradeRequests(ctx context.Context, f GradeRequestFilter) ([]GradeRequest, error)
+	UpdateGradeRequest(ctx context.Context, r GradeRequest) error
 	AppendMessage(ctx context.Context, m Message) (int64, error)
 	ListMessages(ctx context.Context, sessionID string, includeAbandoned bool) ([]Message, error)
 	AbandonMessagesAfter(ctx context.Context, sessionID string, afterID int64) (int64, error)

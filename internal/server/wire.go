@@ -567,7 +567,11 @@ func (a *App) ensureSandboxProgress(ctx context.Context, s *store.ChatSession, u
 		noNetwork = true
 		a.Log.Warn("firewall sync is not running; starting an allowlist sandbox without a network", "session", s.ID)
 	}
-	id, err := a.Sandbox.CreateWithImage(ctx, s.Image, u.ID, s.ID, nil, noNetwork)
+	opts := a.sandboxOptions(ctx, s.ID) // the grant comes from the store, never from the request
+	id, err := a.Sandbox.CreateGrade(ctx, opts, s.Image, u.ID, s.ID, nil, noNetwork)
+	if err == nil && opts.Grade != sandbox.GradeGVisor {
+		_, _ = a.Store.AppendAudit(ctx, fmt.Sprintf("user:%d", u.ID), "grade.use", "session:"+s.ID, fmt.Sprintf("%s kvm=%t", opts.Grade, opts.KVM))
+	}
 	if s.Image != "" {
 		_ = a.Store.TouchImageTemplate(ctx, s.Image, a.Now())
 	}

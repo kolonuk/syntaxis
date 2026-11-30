@@ -450,6 +450,10 @@ func collectHealth(ctx context.Context, cfg *config.Config, st store.Store, rt s
 func sandboxConfig(cfg *config.Config) sandbox.Config {
 	scfg := sandbox.DefaultConfig()
 	scfg.Runtime, scfg.Image, scfg.Network = cfg.Docker.Runtime, cfg.Docker.Image, cfg.Docker.Network
+	scfg.KVMGroup = cfg.Docker.KVMGID
+	if scfg.KVMGroup == "" {
+		scfg.KVMGroup = kvmGroupFromDevice()
+	}
 	return scfg
 }
 
@@ -640,4 +644,17 @@ func bootstrapAdmin(ctx context.Context, cfg *config.Config, as *auth.Service, s
 		return
 	}
 	log.Info("bootstrap admin created; remove SYNTAXIS_BOOTSTRAP_ADMIN_PASSWORD from the environment")
+}
+
+// kvmGroupFromDevice returns the numeric owning group of /dev/kvm when this process can see it
+// (Syntaxis running directly on the Docker host), or "" when it cannot.
+func kvmGroupFromDevice() string {
+	fi, err := os.Stat("/dev/kvm")
+	if err != nil {
+		return ""
+	}
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+		return strconv.FormatUint(uint64(st.Gid), 10)
+	}
+	return ""
 }

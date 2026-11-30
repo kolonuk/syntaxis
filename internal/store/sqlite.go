@@ -870,22 +870,30 @@ func (s *SQLite) GetModel(ctx context.Context, id int64) (*Model, error) {
 
 // CreateChatSession inserts a session.
 func (s *SQLite) CreateChatSession(ctx context.Context, c ChatSession) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO chat_sessions (id,user_id,title,provider_id,model,autonomy,state,sandbox_id,created_at,updated_at,repo_kind,repo_name,repo_url,repo_branch,repo_base,plan_mode,plan_state,plan_text,batch_id,image,env_note) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		c.ID, c.UserID, c.Title, c.ProviderID, c.Model, c.Autonomy, c.State, c.SandboxID, ts(c.CreatedAt), ts(c.UpdatedAt), c.RepoKind, c.RepoName, c.RepoURL, c.RepoBranch, c.RepoBase, b2i(c.PlanMode), c.PlanState, c.PlanText, c.BatchID, c.Image, c.EnvNote)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO chat_sessions (id,user_id,title,provider_id,model,autonomy,state,sandbox_id,created_at,updated_at,repo_kind,repo_name,repo_url,repo_branch,repo_base,plan_mode,plan_state,plan_text,batch_id,image,env_note,grade,grade_kvm) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		c.ID, c.UserID, c.Title, c.ProviderID, c.Model, c.Autonomy, c.State, c.SandboxID, ts(c.CreatedAt), ts(c.UpdatedAt), c.RepoKind, c.RepoName, c.RepoURL, c.RepoBranch, c.RepoBase, b2i(c.PlanMode), c.PlanState, c.PlanText, c.BatchID, c.Image, c.EnvNote, gradeOrDefault(c.Grade), b2i(c.GradeKVM))
 	return mapErr(err)
 }
 
-const sessCols = `id,user_id,title,provider_id,model,autonomy,state,sandbox_id,created_at,updated_at,tokens_in,tokens_out,repo_kind,repo_name,repo_url,repo_branch,repo_base,plan_mode,plan_state,plan_text,batch_id,image,env_note`
+// gradeOrDefault stores an unset grade as the default one.
+func gradeOrDefault(g string) string {
+	if g == "" {
+		return "gvisor"
+	}
+	return g
+}
+
+const sessCols = `id,user_id,title,provider_id,model,autonomy,state,sandbox_id,created_at,updated_at,tokens_in,tokens_out,repo_kind,repo_name,repo_url,repo_branch,repo_base,plan_mode,plan_state,plan_text,batch_id,image,env_note,grade,grade_kvm`
 
 func scanSession(row interface{ Scan(...any) error }) (*ChatSession, error) {
 	var c ChatSession
 	var cr, up int64
-	var pm int
-	if err := row.Scan(&c.ID, &c.UserID, &c.Title, &c.ProviderID, &c.Model, &c.Autonomy, &c.State, &c.SandboxID, &cr, &up, &c.TokensIn, &c.TokensOut, &c.RepoKind, &c.RepoName, &c.RepoURL, &c.RepoBranch, &c.RepoBase, &pm, &c.PlanState, &c.PlanText, &c.BatchID, &c.Image, &c.EnvNote); err != nil {
+	var pm, kvm int
+	if err := row.Scan(&c.ID, &c.UserID, &c.Title, &c.ProviderID, &c.Model, &c.Autonomy, &c.State, &c.SandboxID, &cr, &up, &c.TokensIn, &c.TokensOut, &c.RepoKind, &c.RepoName, &c.RepoURL, &c.RepoBranch, &c.RepoBase, &pm, &c.PlanState, &c.PlanText, &c.BatchID, &c.Image, &c.EnvNote, &c.Grade, &kvm); err != nil {
 		return nil, mapErr(err)
 	}
 	c.CreatedAt, c.UpdatedAt = fromTS(cr), fromTS(up)
-	c.PlanMode = pm == 1
+	c.PlanMode, c.GradeKVM = pm == 1, kvm == 1
 	return &c, nil
 }
 
@@ -925,6 +933,87 @@ func (s *SQLite) ListAllChatSessions(ctx context.Context) ([]ChatSession, error)
 func (s *SQLite) UpdateChatSession(ctx context.Context, c ChatSession) error {
 	res, err := s.db.ExecContext(ctx, `UPDATE chat_sessions SET title=?,provider_id=?,model=?,autonomy=?,state=?,sandbox_id=?,updated_at=?,tokens_in=?,tokens_out=?,plan_state=?,plan_text=? WHERE id=? AND deleted=0`,
 		c.Title, c.ProviderID, c.Model, c.Autonomy, c.State, c.SandboxID, ts(c.UpdatedAt), c.TokensIn, c.TokensOut, c.PlanState, c.PlanText, c.ID)
+	return affected(res, err)
+}
+
+// SetSessionGrade sets the sandbox grade a session was granted.
+func (s *SQLite) SetSessionGrade(ctx context.Context, id, grade string, kvm bool) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE chat_sessions SET grade=?,grade_kvm=? WHERE id=? AND deleted=0`, gradeOrDefault(grade), b2i(kvm && grade != "" && grade != "gvisor"), id)
+	return affected(res, err)
+}
+
+const gradeReqCols = `id,session_id,user_id,grade,kvm,reason,state,granted_grade,granted_kvm,note,decided_by,created_at,decided_at`
+
+func scanGradeRequest(row interface{ Scan(...any) error }) (*GradeRequest, error) {
+	var r GradeRequest
+	var kvm, gkvm int
+	var cr, dec int64
+	if err := row.Scan(&r.ID, &r.SessionID, &r.UserID, &r.Grade, &kvm, &r.Reason, &r.State, &r.GrantedGrade, &gkvm, &r.Note, &r.DecidedBy, &cr, &dec); err != nil {
+		return nil, mapErr(err)
+	}
+	r.KVM, r.GrantedKVM = kvm == 1, gkvm == 1
+	r.CreatedAt = fromTS(cr)
+	if dec != 0 {
+		r.DecidedAt = fromTS(dec)
+	}
+	return &r, nil
+}
+
+// CreateGradeRequest records a request. A session can have only one open request.
+func (s *SQLite) CreateGradeRequest(ctx context.Context, r GradeRequest) error {
+	if r.State == "" {
+		r.State = "open"
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO grade_requests (`+gradeReqCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		r.ID, r.SessionID, r.UserID, r.Grade, b2i(r.KVM), r.Reason, r.State, r.GrantedGrade, b2i(r.GrantedKVM), r.Note, r.DecidedBy, ts(r.CreatedAt), tsOrZero(r.DecidedAt))
+	return mapErr(err)
+}
+
+// tsOrZero is ts for an optional time: the zero time is stored as 0.
+func tsOrZero(t time.Time) int64 {
+	if t.IsZero() {
+		return 0
+	}
+	return ts(t)
+}
+
+// GetGradeRequest fetches one request.
+func (s *SQLite) GetGradeRequest(ctx context.Context, id string) (*GradeRequest, error) {
+	return scanGradeRequest(s.db.QueryRowContext(ctx, `SELECT `+gradeReqCols+` FROM grade_requests WHERE id=?`, id))
+}
+
+// ListGradeRequests lists requests, newest first.
+func (s *SQLite) ListGradeRequests(ctx context.Context, f GradeRequestFilter) ([]GradeRequest, error) {
+	q, args := `SELECT `+gradeReqCols+` FROM grade_requests WHERE 1=1`, []any{}
+	if f.UserID != 0 {
+		q, args = q+` AND user_id=?`, append(args, f.UserID)
+	}
+	if f.SessionID != "" {
+		q, args = q+` AND session_id=?`, append(args, f.SessionID)
+	}
+	if f.State != "" {
+		q, args = q+` AND state=?`, append(args, f.State)
+	}
+	rows, err := s.db.QueryContext(ctx, q+` ORDER BY created_at DESC, id`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []GradeRequest{}
+	for rows.Next() {
+		r, err := scanGradeRequest(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *r)
+	}
+	return out, rows.Err()
+}
+
+// UpdateGradeRequest saves a request's state and decision.
+func (s *SQLite) UpdateGradeRequest(ctx context.Context, r GradeRequest) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE grade_requests SET state=?,granted_grade=?,granted_kvm=?,note=?,decided_by=?,decided_at=? WHERE id=?`,
+		r.State, r.GrantedGrade, b2i(r.GrantedKVM), r.Note, r.DecidedBy, tsOrZero(r.DecidedAt), r.ID)
 	return affected(res, err)
 }
 

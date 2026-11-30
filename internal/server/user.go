@@ -121,6 +121,9 @@ func (a *App) UserHandler() http.Handler {
 				r.Post("/fork", a.handleFork)
 				r.Get("/events", a.handleEvents)
 				r.Post("/stop", a.handleStop)
+				r.Get("/grade", a.handleGradeGet)
+				r.Post("/grade-requests", a.handleGradeRequest)
+				r.Delete("/grade-requests/{rid}", a.handleGradeWithdraw)
 				r.Post("/approvals/{call}", a.handleApproval)
 				r.Post("/answer", a.handleAnswer)
 				r.Post("/plan", a.handlePlan)
@@ -461,7 +464,8 @@ func sessionJSON(s store.ChatSession, run *Run) map[string]any {
 	return map[string]any{"id": s.ID, "title": s.Title, "model": s.Model, "autonomy": s.Autonomy, "state": state,
 		"created_at": s.CreatedAt, "updated_at": s.UpdatedAt, "tokens_in": s.TokensIn, "tokens_out": s.TokensOut,
 		"batch": s.BatchID, "repo": s.RepoName, "repo_kind": s.RepoKind, "repo_branch": s.RepoBranch,
-		"environment": map[string]string{"image": s.Image, "note": s.EnvNote}, "plan_mode": s.PlanMode, "plan_state": s.PlanState, "plan_text": s.PlanText}
+		"environment": map[string]string{"image": s.Image, "note": s.EnvNote}, "plan_mode": s.PlanMode, "plan_state": s.PlanState, "plan_text": s.PlanText,
+		"grade": gradeName(s.Grade), "grade_kvm": s.GradeKVM}
 }
 
 // RepoSpec says which repository a session should start from.
