@@ -8,7 +8,7 @@ Rules for contributors: no environment-specific values in the repo (use `example
 
 ## 1. Fixes and verification
 
-- [ ] **Check each release end to end (Easy to Medium).** For every release: install it on a fresh host (the VM suite does this: `SYX_INSTALL_VERSION=<tag> test/vm/vm.sh suite.sh`) and update an older install to it (`SYX_UPGRADE_TO=<tag> test/vm/vm.sh upgrade-test.sh`). v0.2.1 has passed both on the Linux distros the harness covers.
+- [ ] **Check each release end to end (Easy to Medium).** For every release: install it on a fresh host (the VM suite does this: `SYX_INSTALL_VERSION=<tag> test/vm/vm.sh suite.sh`) and update an older install to it (`SYX_UPGRADE_TO=<tag> test/vm/vm.sh upgrade-test.sh`). v0.2.4 has passed both on Debian 12, and its source build has passed the install suite on every distro the harness covers.
 
 
 ## 2. Agent and workflow
