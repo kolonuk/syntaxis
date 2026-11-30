@@ -138,7 +138,7 @@ func LoadFrom(get Getenv) (*Config, error) {
 		Host:     get("SYNTAXIS_SMTP_HOST"),
 		User:     get("SYNTAXIS_SMTP_USER"),
 		Password: get("SYNTAXIS_SMTP_PASSWORD"),
-		From:     str(get, "SYNTAXIS_SMTP_FROM", "syntaxis@localhost"),
+		From:     str(get, "SYNTAXIS_SMTP_FROM", "syntaxis@example.com"),
 	}
 	var err error
 	if c.SMTP.Port, err = integer(get, "SYNTAXIS_SMTP_PORT", 587); err != nil {

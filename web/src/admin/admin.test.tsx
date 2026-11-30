@@ -186,7 +186,7 @@ describe("Configuration tab", () => {
             source: "database",
             env: "SYNTAXIS_SMTP_FROM",
             env_set: true,
-            env_value: "syntaxis@localhost",
+            env_value: "syntaxis@example.com",
             has_value: true,
           }),
           item({
@@ -288,7 +288,7 @@ describe("Configuration tab", () => {
     wrap(<ConfigTab />);
     fireEvent.click(
       await screen.findByRole("button", {
-        name: "Use the Docker value again (syntaxis@localhost)",
+        name: "Use the Docker value again (syntaxis@example.com)",
       }),
     );
     await waitFor(() => expect(calls.some((c) => c.method === "DELETE")).toBe(true));

@@ -177,7 +177,7 @@ var Defs = []Def{
 	{Key: "smtp_user", Env: "SYNTAXIS_SMTP_USER", Group: "email", Label: "User name", Help: "Leave empty if the server needs no sign-in.", Kind: Text, Live: true, Validate: noLineBreaks,
 		Apply: func(c *config.Config, v string) error { c.SMTP.User = v; return nil }},
 	{Key: "smtp_password", Env: "SYNTAXIS_SMTP_PASSWORD", Group: "email", Label: "Password", Help: "Kept encrypted. It is never shown again; leave the box empty to keep the current one.", Kind: Secret, Live: true},
-	{Key: "smtp_from", Env: "SYNTAXIS_SMTP_FROM", Group: "email", Label: "From address", Help: "The sender shown on emails.", Placeholder: "syntaxis@example.com", Kind: Text, Default: "syntaxis@localhost", Live: true, Validate: noLineBreaks,
+	{Key: "smtp_from", Env: "SYNTAXIS_SMTP_FROM", Group: "email", Label: "From address", Help: "The sender shown on emails.", Placeholder: "syntaxis@example.com", Kind: Text, Default: "syntaxis@example.com", Live: true, Validate: noLineBreaks,
 		Apply: func(c *config.Config, v string) error { c.SMTP.From = v; return nil }},
 
 	// ---- addresses ----

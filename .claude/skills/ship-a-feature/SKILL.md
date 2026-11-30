@@ -13,7 +13,7 @@ Done means all of these:
 - **Docs.** Short and for the person using it: what it does, where to find it, what limits it. Link out for background. No detail only a developer needs, no private values (use `example.com`, `llm.internal`).
 - **`CHANGELOG.md`** under Unreleased; **`todo.md`** loses the finished item and gains anything honestly left (including what is not tested).
 - A new or changed screen is in a Playwright spec and has passed the checklist in the `check-the-web-app` skill (contrast, focus order, labels, keyboard use, screen-reader text, width, live behaviour).
-- Nothing environment-specific, no secrets, nothing private to anyone's own setup in code or docs (the hygiene test enforces this). Model and hardware names are fine.
+- Nothing environment-specific, no secrets, nothing private to anyone's own setup in code or docs (the hygiene test enforces this). Email addresses are on example.com only. Model and hardware names are fine.
 
 ## Before pushing
 

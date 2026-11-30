@@ -64,7 +64,8 @@ var (
 	ipRe    = regexp.MustCompile(`\b(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\b`)
 )
 
-var allowedEmailDomains = []string{"example.com", "example.org", "users.noreply.github.com", "noreply.github.com", "anthropic.com", "syntaxis.invalid", "localhost"}
+// Any email address in the repository is on example.com (or a subdomain of it): never a real domain.
+var allowedEmailDomains = []string{"example.com"}
 
 func TestNoRealEmailsOrHosts(t *testing.T) {
 	for _, p := range tracked(t) {

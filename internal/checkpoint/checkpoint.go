@@ -53,7 +53,7 @@ func (m *Manager) gitDir() string { return path.Join(m.Workspace, ShadowDirName,
 
 func (m *Manager) git(ctx context.Context, args ...string) (string, error) {
 	argv := append([]string{"git", "--git-dir=" + m.gitDir(), "--work-tree=" + m.Workspace}, args...)
-	out, err := m.Run(ctx, argv, []string{"GIT_AUTHOR_NAME=syntaxis", "GIT_AUTHOR_EMAIL=checkpoint@syntaxis.invalid", "GIT_COMMITTER_NAME=syntaxis", "GIT_COMMITTER_EMAIL=checkpoint@syntaxis.invalid", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null"})
+	out, err := m.Run(ctx, argv, []string{"GIT_AUTHOR_NAME=syntaxis", "GIT_AUTHOR_EMAIL=checkpoint@example.com", "GIT_COMMITTER_NAME=syntaxis", "GIT_COMMITTER_EMAIL=checkpoint@example.com", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null"})
 	return strings.TrimRight(out, "\n"), err
 }
 

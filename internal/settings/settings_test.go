@@ -249,7 +249,7 @@ func TestSMTPSettingsInEffect(t *testing.T) {
 	sec := memSecrets{}
 	e := env(map[string]string{"SYNTAXIS_SMTP_HOST": "docker.example", "SYNTAXIS_SMTP_USER": "u", "SYNTAXIS_SMTP_PASSWORD": "docker-pass"})
 	host, port, user, pass, from := SMTPFrom(ctx, st, sec, e)
-	if host != "docker.example" || port != 587 || user != "u" || pass != "docker-pass" || from != "syntaxis@localhost" {
+	if host != "docker.example" || port != 587 || user != "u" || pass != "docker-pass" || from != "syntaxis@example.com" {
 		t.Fatalf("environment: %s %d %s %s %s", host, port, user, pass, from)
 	}
 	_ = st.SetSetting(ctx, "smtp_host", "saved.example")
