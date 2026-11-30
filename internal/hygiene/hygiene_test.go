@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 // Package hygiene holds repository-wide guard tests: the project is public and
-// generic, so no secrets, real hosts, emails, or model/hardware assumptions may
+// generic, so no secrets, real hosts, emails or other private values may
 // creep in, and every source file must carry its licence header.
 package hygiene
 
@@ -127,23 +127,6 @@ func atoi(s string) int {
 		n = n*10 + int(c-'0')
 	}
 	return n
-}
-
-// Logic and defaults must not assume any particular model family or hardware.
-func TestNoModelOrHardwareAssumptionsInCode(t *testing.T) {
-	banned := regexp.MustCompile(`(?i)\b(qwen|mistral|gemma|deepseek|mixtral|codellama|starcoder|phi-?\d|llama-?\d|gpt-?[345]|rtx ?\d{3,4}|nvidia|a100|h100|apple silicon|m[123] (max|pro|ultra))\b`)
-	for _, p := range tracked(t) {
-		if !strings.HasSuffix(p, ".go") && !strings.HasSuffix(p, ".ts") && !strings.HasSuffix(p, ".tsx") && !strings.HasSuffix(p, ".yml") {
-			continue
-		}
-		if strings.HasSuffix(p, "hygiene_test.go") {
-			continue
-		}
-		s, _ := text(p)
-		if m := banned.FindString(s); m != "" {
-			t.Errorf("%s: model/hardware-specific reference %q", rel(t, p), m)
-		}
-	}
 }
 
 func TestNoSecretsInRepository(t *testing.T) {

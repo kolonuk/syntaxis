@@ -5,7 +5,7 @@ Contributions are licensed under the project licence (GPL-2.0-or-later).
 ## Ground rules
 
 - Single branch: `main`. Small conventional commits (`feat:`, `fix:`, `docs:`, `test:`, `chore:`). External contributors use pull requests.
-- **No environment-specific values** anywhere: no real hostnames, IPs, emails, model names or hardware assumptions in code, docs or defaults. Use `example.com`, `llm.internal`, and label illustrative numbers as illustrative.
+- **No environment-specific values** anywhere: nothing private to your own setup (real hostnames, IPs, emails, paths or accounts) in code, docs or defaults. Model names and hardware names are fine. Use `example.com`, `llm.internal`, and label illustrative numbers as illustrative.
 - **Never commit secrets.** `.env` is git-ignored; use `.env.example`.
 - Every behaviour change comes with tests. Security-relevant behaviour (isolation, auth, egress, redaction, approvals) must have a test that fails if the protection is removed.
 
