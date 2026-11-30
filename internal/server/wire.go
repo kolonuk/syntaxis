@@ -569,6 +569,9 @@ func (a *App) ensureSandboxProgress(ctx context.Context, s *store.ChatSession, u
 	}
 	opts := a.sandboxOptions(ctx, s.ID) // the grant comes from the store, never from the request
 	id, err := a.Sandbox.CreateGrade(ctx, opts, s.Image, u.ID, s.ID, nil, noNetwork)
+	if err != nil && opts.Grade != sandbox.GradeGVisor && strings.Contains(err.Error(), "not enabled on this Docker proxy") {
+		err = fmt.Errorf("the Docker grade is on in the app but not on the Docker proxy: set SYNTAXIS_PROXY_ALLOW_DOCKER_GRADE=true (and SYNTAXIS_PROXY_ALLOW_KVM=true for /dev/kvm) for the docker-socket-proxy service, then restart it: %w", err)
+	}
 	if err == nil && opts.Grade != sandbox.GradeGVisor {
 		_, _ = a.Store.AppendAudit(ctx, fmt.Sprintf("user:%d", u.ID), "grade.use", "session:"+s.ID, fmt.Sprintf("%s kvm=%t", opts.Grade, opts.KVM))
 	}

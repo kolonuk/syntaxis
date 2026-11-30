@@ -50,6 +50,11 @@ services:
     # host namespaces, extra capabilities or published ports. See docs/security.md.
     image: ${SYNTAXIS_IMAGE:-ghcr.io/kolonuk/syntaxis:latest}
     command: ["docker-proxy", "-listen", "0.0.0.0:2375", "-network", "${SYNTAXIS_SANDBOX_NETWORK:-syntaxis-sandbox}"]
+    environment:
+      # Both are off. true lets an administrator grant the docker sandbox grade (see docs/security.md);
+      # the proxy is the one place that decides, so the Syntaxis server cannot turn it on by itself.
+      SYNTAXIS_PROXY_ALLOW_DOCKER_GRADE: ${SYNTAXIS_PROXY_ALLOW_DOCKER_GRADE:-false}
+      SYNTAXIS_PROXY_ALLOW_KVM: ${SYNTAXIS_PROXY_ALLOW_KVM:-false}
     restart: unless-stopped
     user: "0:0"   # to open the root-owned socket; no capabilities are kept
     volumes:

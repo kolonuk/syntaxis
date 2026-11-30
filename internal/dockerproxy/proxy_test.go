@@ -11,9 +11,12 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -53,7 +56,10 @@ func docker(t *testing.T, args ...string) string {
 
 func dockerQuiet(args ...string) { _ = exec.Command("docker", args...).Run() }
 
-func newFx(t *testing.T) *fx {
+func newFx(t *testing.T) *fx { return newFxWith(t, nil) }
+
+// newFxWith is newFx with the proxy configured by cfg (for example to allow the docker grade).
+func newFxWith(t *testing.T, cfg func(*Config)) *fx {
 	t.Helper()
 	testenv.GVisor(t)
 	if err := exec.Command("docker", "image", "inspect", image).Run(); err != nil {
@@ -70,10 +76,14 @@ func newFx(t *testing.T) *fx {
 		dockerQuiet("network", "rm", f.net)
 		dockerQuiet("volume", "rm", "-f", "syntaxis-ws-u"+f.userID())
 	})
-	f.srv = httptest.NewServer(New(Config{Network: f.net, Dial: func(context.Context) (net.Conn, error) {
+	pc := Config{Network: f.net, Dial: func(context.Context) (net.Conn, error) {
 		f.dials.Add(1)
 		return net.Dial("unix", sock)
-	}}))
+	}}
+	if cfg != nil {
+		cfg(&pc)
+	}
+	f.srv = httptest.NewServer(New(pc))
 	t.Cleanup(f.srv.Close)
 	return f
 }
@@ -392,4 +402,162 @@ func TestContainerListShowsOnlySyntaxisContainers(t *testing.T) {
 		}
 	}
 	f.refused("malformed filters", "GET", "/containers/json?filters=not-json", nil)
+}
+
+// dockerGradeBody is what Syntaxis sends for a docker-grade sandbox: the same hardened body with the
+// grade label and Docker's default runtime.
+func (f *fx) dockerGradeBody() map[string]any {
+	b := f.sandboxBody()
+	hc(b)["Runtime"] = ""
+	b["Labels"].(map[string]string)["io.syntaxis.grade"] = "docker"
+	return b
+}
+
+func (f *fx) createAndStart(body map[string]any) (int, string) {
+	f.t.Helper()
+	code, b := f.do("POST", "/containers/create?name=syntaxis-"+f.id, body)
+	if code != 201 {
+		return code, string(b)
+	}
+	var created struct{ Id string }
+	_ = json.Unmarshal(b, &created)
+	code, b = f.do("POST", "/containers/"+created.Id+"/start", nil)
+	return code, created.Id + " " + string(b)
+}
+
+// The docker grade is refused by a proxy that was not told to allow it, whatever the body says.
+func TestDockerGradeIsRefusedUnlessTheProxyAllowsIt(t *testing.T) {
+	f := newFx(t)
+	f.refused("docker grade on a default proxy", "POST", "/containers/create", f.dockerGradeBody())
+	// a plain runc container carrying the grade label can not be started through it either
+	id := f.container(map[string]string{"io.syntaxis.managed": "true", "io.syntaxis.grade": "docker"}, image, "sleep", "infinity")
+	f.refused("start a docker-grade container", "POST", "/containers/"+id+"/start", nil)
+	// and a proxy that allows the docker grade but not /dev/kvm refuses the device
+	g := newFxWith(t, func(c *Config) { c.AllowDockerGrade = true })
+	body := g.dockerGradeBody()
+	hc(body)["Devices"] = []map[string]string{{"PathOnHost": "/dev/kvm", "PathInContainer": "/dev/kvm", "CgroupPermissions": "rwm"}}
+	g.refused("kvm on a proxy that does not allow it", "POST", "/containers/create", body)
+	if out := docker(t, "ps", "-aq", "--filter", "label=io.syntaxis.test="+g.id); out != "" {
+		t.Fatalf("a refused request created containers: %s", out)
+	}
+}
+
+func TestDockerGradeSandboxRunsThroughTheProxyWhenAllowed(t *testing.T) {
+	f := newFxWith(t, func(c *Config) { c.AllowDockerGrade = true })
+	code, out := f.createAndStart(f.dockerGradeBody())
+	if code != 204 {
+		t.Fatalf("a valid docker-grade sandbox was refused: %d %s", code, out)
+	}
+	id := strings.Fields(out)[0]
+	if got := docker(t, "inspect", "-f", "{{.HostConfig.Runtime}} {{.HostConfig.Privileged}} {{.HostConfig.ReadonlyRootfs}} {{len .HostConfig.Devices}}", id); got != "runc false true 0" {
+		t.Fatalf("what the daemon made: %s", got)
+	}
+	if code, b := f.do("POST", "/containers/"+id+"/exec", map[string]any{"Cmd": []string{"id", "-u"}, "AttachStdout": true}); code != 201 {
+		t.Fatalf("exec create: %d %s", code, b)
+	}
+	if code, _ := f.do("POST", "/containers/"+id+"/exec", map[string]any{"Cmd": []string{"id"}, "User": "root"}); code != 403 {
+		t.Errorf("root exec allowed in a docker-grade sandbox: %d", code)
+	}
+}
+
+// With the grade on, every other way to make a container dangerous is still refused, and /dev/kvm
+// is the only device and its owning group the only extra group.
+func TestDockerGradeStaysHardened(t *testing.T) {
+	kvm := []map[string]string{{"PathOnHost": "/dev/kvm", "PathInContainer": "/dev/kvm", "CgroupPermissions": "rwm"}}
+	cases := map[string]func(b map[string]any){
+		"privileged": func(b map[string]any) { hc(b)["Privileged"] = true },
+		"cap add":    func(b map[string]any) { hc(b)["CapAdd"] = []string{"SYS_ADMIN"} },
+		"caps kept":  func(b map[string]any) { delete(hc(b), "CapDrop") },
+		"other device": func(b map[string]any) {
+			hc(b)["Devices"] = []map[string]string{{"PathOnHost": "/dev/sda", "PathInContainer": "/dev/sda", "CgroupPermissions": "rwm"}}
+		},
+		"kvm elsewhere": func(b map[string]any) {
+			hc(b)["Devices"] = []map[string]string{{"PathOnHost": "/dev/kvm", "PathInContainer": "/dev/mem", "CgroupPermissions": "rwm"}}
+		},
+		"kvm and more": func(b map[string]any) {
+			hc(b)["Devices"] = append(kvm, map[string]string{"PathOnHost": "/dev/fuse", "PathInContainer": "/dev/fuse"})
+		},
+		"device request":    func(b map[string]any) { hc(b)["DeviceRequests"] = []map[string]any{{"Count": -1}} },
+		"cgroup rule":       func(b map[string]any) { hc(b)["DeviceCgroupRules"] = []string{"c *:* rwm"} },
+		"group without kvm": func(b map[string]any) { hc(b)["GroupAdd"] = []string{"993"} },
+		"root group with kvm": func(b map[string]any) {
+			hc(b)["Devices"], hc(b)["GroupAdd"] = kvm, []string{"0"}
+		},
+		"named group with kvm": func(b map[string]any) {
+			hc(b)["Devices"], hc(b)["GroupAdd"] = kvm, []string{"docker"}
+		},
+		"two groups with kvm": func(b map[string]any) {
+			hc(b)["Devices"], hc(b)["GroupAdd"] = kvm, []string{"993", "994"}
+		},
+		"other runtime": func(b map[string]any) { hc(b)["Runtime"] = "nvidia" },
+		"unknown grade": func(b map[string]any) { b["Labels"].(map[string]string)["io.syntaxis.grade"] = "vm" },
+		"host network":  func(b map[string]any) { hc(b)["NetworkMode"] = "host" },
+		"host pid":      func(b map[string]any) { hc(b)["PidMode"] = "host" },
+		"host bind":     func(b map[string]any) { hc(b)["Binds"] = []string{"/:/host"} },
+		"docker socket": func(b map[string]any) { mounts(b)[0]["Source"] = "/var/run/docker.sock" },
+		"unconfined": func(b map[string]any) {
+			hc(b)["SecurityOpt"] = []string{"no-new-privileges:true", "seccomp=unconfined"}
+		},
+		"no nnp":          func(b map[string]any) { hc(b)["SecurityOpt"] = []string{} },
+		"root user":       func(b map[string]any) { b["User"] = "0" },
+		"writable rootfs": func(b map[string]any) { hc(b)["ReadonlyRootfs"] = false },
+		"no pids limit":   func(b map[string]any) { delete(hc(b), "PidsLimit") },
+		"published port": func(b map[string]any) {
+			hc(b)["PortBindings"] = map[string]any{"22/tcp": []map[string]string{{"HostPort": "2222"}}}
+		},
+	}
+	f := newFxWith(t, func(c *Config) { c.AllowDockerGrade, c.AllowKVM = true, true })
+	for name, mutate := range cases {
+		b := f.dockerGradeBody()
+		mutate(b)
+		f.refused(name, "POST", "/containers/create", b)
+	}
+	// a gVisor body may not claim the docker grade's allowances
+	b := f.sandboxBody()
+	hc(b)["Devices"] = kvm
+	f.refused("kvm on a gVisor sandbox", "POST", "/containers/create", b)
+	b = f.sandboxBody()
+	hc(b)["GroupAdd"] = []string{"993"}
+	f.refused("a group on a gVisor sandbox", "POST", "/containers/create", b)
+	b = f.sandboxBody()
+	hc(b)["Runtime"] = "runc"
+	f.refused("runc without the grade label", "POST", "/containers/create", b)
+	if out := docker(t, "ps", "-aq", "--filter", "label=io.syntaxis.test="+f.id); out != "" {
+		t.Fatalf("a refused request still created containers: %s", out)
+	}
+}
+
+// With /dev/kvm allowed, a docker-grade sandbox is created with exactly that device and group.
+func TestDockerGradeKVMThroughTheProxy(t *testing.T) {
+	if fi, err := os.Stat("/dev/kvm"); err != nil || fi.Mode()&os.ModeCharDevice == 0 {
+		testenv.NotTested(t, "this host has no /dev/kvm")
+	}
+	f := newFxWith(t, func(c *Config) { c.AllowDockerGrade, c.AllowKVM = true, true })
+	b := f.dockerGradeBody()
+	hc(b)["Devices"] = []map[string]string{{"PathOnHost": "/dev/kvm", "PathInContainer": "/dev/kvm", "CgroupPermissions": "rwm"}}
+	hc(b)["GroupAdd"] = []string{kvmGID(t)}
+	code, out := f.createAndStart(b)
+	if code != 204 {
+		t.Fatalf("a docker-grade sandbox with /dev/kvm was refused: %d %s", code, out)
+	}
+	id := strings.Fields(out)[0]
+	if got := docker(t, "inspect", "-f", "{{len .HostConfig.Devices}} {{(index .HostConfig.Devices 0).PathOnHost}}", id); got != "1 /dev/kvm" {
+		t.Fatalf("%s", got)
+	}
+	if got := docker(t, "exec", id, "sh", "-c", "exec 3<>/dev/kvm && echo open"); got != "open" {
+		t.Fatalf("the sandbox user cannot open /dev/kvm: %s", got)
+	}
+}
+
+func kvmGID(t *testing.T) string {
+	t.Helper()
+	fi, err := os.Stat("/dev/kvm")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		testenv.NotTested(t, "cannot read the group of /dev/kvm")
+	}
+	return strconv.FormatUint(uint64(st.Gid), 10)
 }

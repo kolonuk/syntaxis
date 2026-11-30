@@ -38,8 +38,10 @@ import (
 // and so the rules are visible in one place).
 const (
 	LabelManaged = "io.syntaxis.managed"
-	LabelHelper  = "io.syntaxis.helper"
-	DNSVolume    = "syntaxis-dns"
+	// LabelGrade carries the sandbox grade ("gvisor" or "docker"); no label means gvisor.
+	LabelGrade  = "io.syntaxis.grade"
+	LabelHelper = "io.syntaxis.helper"
+	DNSVolume   = "syntaxis-dns"
 )
 
 // volumeName is what Syntaxis may create, mount and remove.
@@ -50,6 +52,12 @@ type Config struct {
 	// Network is the sandbox network: the only network containers may join and the
 	// only one that may be created.
 	Network string
+	// AllowDockerGrade lets the proxy create and start sandboxes of the docker grade (an ordinary
+	// runc container with the same hardening). It is off unless the deployment turns it on, so a
+	// compromised Syntaxis server cannot make one by itself.
+	AllowDockerGrade bool
+	// AllowKVM additionally lets a docker-grade sandbox be given /dev/kvm, and only that device.
+	AllowKVM bool
 	// Dial connects to the Docker daemon (for example the unix socket).
 	Dial func(ctx context.Context) (net.Conn, error)
 	Log  *slog.Logger
@@ -387,10 +395,16 @@ func checkStart(p *Proxy, r *http.Request, m []string, _ []byte) ([]byte, error)
 	if err != nil {
 		return nil, err
 	}
-	if c.Config.Labels[LabelManaged] != "true" || !strings.HasPrefix(c.HostConfig.Runtime, "runsc") {
+	if c.Config.Labels[LabelManaged] != "true" {
 		return nil, errors.New("only gVisor sandboxes may be started")
 	}
-	return nil, nil
+	if strings.HasPrefix(c.HostConfig.Runtime, "runsc") && c.Config.Labels[LabelGrade] != gradeDocker {
+		return nil, nil
+	}
+	if p.cfg.AllowDockerGrade && c.Config.Labels[LabelGrade] == gradeDocker && (c.HostConfig.Runtime == "" || c.HostConfig.Runtime == "runc") {
+		return nil, nil
+	}
+	return nil, errors.New("only gVisor sandboxes may be started")
 }
 
 // checkArchive allows copying files only into a stopped helper whose only mount is the
@@ -497,14 +511,39 @@ func checkContainerCreate(p *Proxy, r *http.Request, _ []string, body []byte) ([
 	if len(hc.Binds) > 0 || len(hc.VolumesFrom) > 0 || len(hc.Links) > 0 {
 		add("binds, volumes-from and links are forbidden")
 	}
-	if len(hc.Devices) > 0 || len(hc.DeviceRequests) > 0 || len(hc.DeviceCgroupRules) > 0 {
+	// the docker grade may be given /dev/kvm when the deployment allows it, and nothing else
+	dockerGrade := b.Labels[LabelGrade] == gradeDocker && sandbox
+	switch g := b.Labels[LabelGrade]; g {
+	case "", "gvisor", gradeDocker:
+	default:
+		add(fmt.Sprintf("unknown sandbox grade %q", g))
+	}
+	if dockerGrade && !p.cfg.AllowDockerGrade {
+		add("the docker grade is not enabled on this Docker proxy")
+	}
+	kvm := false
+	if len(hc.DeviceRequests) > 0 || len(hc.DeviceCgroupRules) > 0 {
+		add("devices are forbidden")
+	}
+	for _, d := range hc.Devices {
+		if dockerGrade && p.cfg.AllowKVM && d.PathOnHost == "/dev/kvm" && d.PathInContainer == "/dev/kvm" && (d.CgroupPermissions == "" || d.CgroupPermissions == "rwm") && !kvm {
+			kvm = true
+			continue
+		}
 		add("devices are forbidden")
 	}
 	if len(hc.PortBindings) > 0 || hc.PublishAllPorts || len(b.ExposedPorts) > 0 {
 		add("published ports are forbidden")
 	}
-	if len(hc.Sysctls) > 0 || len(hc.ExtraHosts) > 0 || hc.CgroupParent != "" || len(hc.GroupAdd) > 0 {
-		add("sysctls, extra hosts, cgroup parent and extra groups are forbidden")
+	if len(hc.Sysctls) > 0 || len(hc.ExtraHosts) > 0 || hc.CgroupParent != "" {
+		add("sysctls, extra hosts and cgroup parent are forbidden")
+	}
+	// the only extra group is the numeric group that owns /dev/kvm, and only with /dev/kvm
+	for _, g := range hc.GroupAdd {
+		if !kvm || len(hc.GroupAdd) != 1 || g == "0" || !numericGID.MatchString(g) {
+			add("extra groups are forbidden")
+			break
+		}
 	}
 	if hc.OomKillDisable != nil && *hc.OomKillDisable {
 		add("disabling the OOM killer is forbidden")
@@ -532,11 +571,15 @@ func checkContainerCreate(p *Proxy, r *http.Request, _ []string, body []byte) ([
 			add("security option " + o + " is forbidden")
 		}
 	}
-	if hc.Runtime != "" && !strings.HasPrefix(hc.Runtime, "runsc") {
+	if dockerGrade {
+		if hc.Runtime != "" && hc.Runtime != "runc" {
+			add("the docker grade runs on Docker's default runtime (runc)")
+		}
+	} else if hc.Runtime != "" && !strings.HasPrefix(hc.Runtime, "runsc") {
 		add("runtime must be gVisor (runsc)")
 	}
 	if sandbox {
-		if !strings.HasPrefix(hc.Runtime, "runsc") {
+		if !dockerGrade && !strings.HasPrefix(hc.Runtime, "runsc") {
 			add("sandboxes must use gVisor (runsc)")
 		}
 		if !hasNNP(hc.SecurityOpt) {
@@ -595,6 +638,10 @@ func checkContainerCreate(p *Proxy, r *http.Request, _ []string, body []byte) ([
 	}
 	return json.Marshal(b)
 }
+
+const gradeDocker = "docker"
+
+var numericGID = regexp.MustCompile(`^[0-9]{1,10}$`)
 
 func hasAll(caps []string) bool {
 	for _, c := range caps {

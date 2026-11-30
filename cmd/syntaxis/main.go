@@ -359,11 +359,13 @@ func cmdDockerProxy(args []string) error {
 	listen := fs.String("listen", "0.0.0.0:2375", "address to serve the Docker API on (keep it on a private network)")
 	socket := fs.String("socket", "/var/run/docker.sock", "Docker daemon socket")
 	netName := fs.String("network", envOr("SYNTAXIS_SANDBOX_NETWORK", "syntaxis-sandbox"), "the sandbox network")
+	dockerGrade := fs.Bool("allow-docker-grade", envOr("SYNTAXIS_PROXY_ALLOW_DOCKER_GRADE", "") == "true", "allow sandboxes of the docker grade (ordinary runc containers with the same hardening)")
+	kvm := fs.Bool("allow-kvm", envOr("SYNTAXIS_PROXY_ALLOW_KVM", "") == "true", "with the docker grade, allow /dev/kvm to be passed to a sandbox")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
-	p := dockerproxy.New(dockerproxy.Config{Network: *netName, Log: log,
+	p := dockerproxy.New(dockerproxy.Config{Network: *netName, Log: log, AllowDockerGrade: *dockerGrade, AllowKVM: *dockerGrade && *kvm,
 		Dial: func(ctx context.Context) (net.Conn, error) {
 			var d net.Dialer
 			return d.DialContext(ctx, "unix", *socket)
@@ -377,7 +379,7 @@ func cmdDockerProxy(args []string) error {
 		defer cancel()
 		_ = srv.Shutdown(sctx)
 	}()
-	log.Info("docker proxy", "listen", *listen, "socket", *socket, "network", *netName)
+	log.Info("docker proxy", "listen", *listen, "socket", *socket, "network", *netName, "docker_grade", *dockerGrade, "kvm", *dockerGrade && *kvm)
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
