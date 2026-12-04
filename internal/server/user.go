@@ -342,7 +342,7 @@ func (a *App) handleModels(w http.ResponseWriter, r *http.Request) {
 		if len(allowed) > 0 && !allowed[id] {
 			continue // empty allow-list = every enabled model
 		}
-		out = append(out, map[string]any{"id": id, "name": m.Name, "provider": pn, "tools": pt.toolsUsable(m), "recommended": m.Recommended})
+		out = append(out, map[string]any{"id": id, "name": m.Name, "provider": pn, "provider_id": m.ProviderID, "tools": pt.toolsUsable(m), "recommended": m.Recommended})
 	}
 	// the user's own hosted providers, marked as leaving this machine; the admin's allow-list for
 	// this user (when there is one) names these too
@@ -461,7 +461,7 @@ func sessionJSON(s store.ChatSession, run *Run) map[string]any {
 	if run != nil && run.IsRunning() {
 		state = "running"
 	}
-	return map[string]any{"id": s.ID, "title": s.Title, "model": s.Model, "autonomy": s.Autonomy, "state": state,
+	return map[string]any{"id": s.ID, "title": s.Title, "model": s.Model, "provider_id": s.ProviderID, "autonomy": s.Autonomy, "state": state,
 		"created_at": s.CreatedAt, "updated_at": s.UpdatedAt, "tokens_in": s.TokensIn, "tokens_out": s.TokensOut,
 		"batch": s.BatchID, "repo": s.RepoName, "repo_kind": s.RepoKind, "repo_branch": s.RepoBranch,
 		"environment": map[string]string{"image": s.Image, "note": s.EnvNote}, "plan_mode": s.PlanMode, "plan_state": s.PlanState, "plan_text": s.PlanText,
@@ -625,9 +625,30 @@ func (a *App) handleSessionPatch(w http.ResponseWriter, r *http.Request) {
 	var b struct {
 		Title    *string `json:"title"`
 		Autonomy *string `json:"autonomy"`
+		Model    *string `json:"model"` // "provider/model", as the model list names it
 	}
 	if !decode(w, r, &b) {
 		return
+	}
+	if b.Model != nil {
+		// Same rule as starting a session: the model must be one this user may use. The history
+		// stays; only later turns go to the new model, so a run in progress must finish first.
+		if run := a.Runs.Get(s.ID); run != nil && run.IsRunning() {
+			writeErr(w, http.StatusConflict, "stop the current run before changing the model")
+			return
+		}
+		u := a.user(r)
+		provID, modelName, ok := a.resolveModel(r.Context(), u, *b.Model)
+		if !ok {
+			writeErr(w, http.StatusForbidden, "that model is not available to you")
+			return
+		}
+		if provID != s.ProviderID || modelName != s.Model {
+			s.ProviderID, s.Model = provID, modelName
+			if p, err := a.Store.GetProvider(r.Context(), provID); err == nil && p.OwnerID > 0 {
+				_, _ = a.Store.AppendAudit(r.Context(), "user:"+itoa(u.ID), "userprovider.use", "session:"+s.ID, p.DisplayName+" "+p.BaseURL)
+			}
+		}
 	}
 	if b.Title != nil && strings.TrimSpace(*b.Title) != "" {
 		s.Title = strings.TrimSpace(*b.Title)

@@ -62,8 +62,18 @@ export interface Session {
   id: string;
   title: string;
   model: string;
+  /** The provider the session's model was taken from. */
+  provider_id?: number;
   state: string;
   autonomy: string;
+}
+interface ModelChoice {
+  id: string;
+  name: string;
+  provider: string;
+  provider_id?: number;
+  /** A hosted service the user brought: what is sent to it leaves this machine. */
+  external?: boolean;
 }
 interface Approval {
   id: string;
@@ -222,6 +232,8 @@ export function Chat({
   const [renaming, setRenaming] = useState(false);
   const [title, setTitle] = useState(session.title);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [models, setModels] = useState<ModelChoice[]>([]);
+  const [pickModel, setPickModel] = useState<ModelChoice | null>(null);
   const [mcp, setMcp] = useState<McpServer[]>([]);
   const abort = useRef<AbortController | null>(null);
   const layout = useRef<HTMLDivElement>(null);
@@ -590,6 +602,33 @@ export function Chat({
     }
   }
 
+  // The models this person may use now; the session's own is among them unless it was removed.
+  useEffect(() => {
+    void get<ModelChoice[]>("/models")
+      .then((m) => setModels(Array.isArray(m) ? m : []))
+      .catch(() => setModels([]));
+  }, [session.id, session.model]);
+  const modelGone =
+    models.length > 0 &&
+    !models.some(
+      (m) =>
+        m.name === session.model &&
+        (m.provider_id === undefined ||
+          session.provider_id === undefined ||
+          m.provider_id === session.provider_id),
+    );
+
+  async function changeModel(m: ModelChoice) {
+    try {
+      await patch(`/sessions/${session.id}`, { model: m.id });
+      setPickModel(null);
+      onChanged();
+    } catch (x) {
+      setPickModel(null);
+      toast(errText(x), "error");
+    }
+  }
+
   async function changeAutonomy(v: string) {
     setAutonomy(v);
     try {
@@ -641,7 +680,31 @@ export function Chat({
                 title="Stop the agent"
               />
             )}
-            <Badge>{session.model}</Badge>
+            <select
+              className="select"
+              aria-label="Model"
+              value={modelGone ? "" : (models.find((m) => m.name === session.model)?.id ?? "")}
+              disabled={running || models.length === 0}
+              title={
+                running ? "Stop the run to change the model" : "Change the model for this session"
+              }
+              onChange={(e) => {
+                const m = models.find((x) => x.id === e.target.value);
+                if (m) setPickModel(m);
+              }}
+            >
+              {(modelGone || !models.some((m) => m.name === session.model)) && (
+                <option value="" disabled>
+                  {session.model} (not available)
+                </option>
+              )}
+              {models.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.id}
+                  {m.external ? " (leaves this machine)" : ""}
+                </option>
+              ))}
+            </select>
             {session.repo && (
               <Badge>
                 {session.repo} · {session.repo_branch}
@@ -692,6 +755,12 @@ export function Chat({
           </div>
         </div>
         <GradeBanner grade={session.grade} kvm={session.grade_kvm} />
+        {modelGone && (
+          <div className="banner banner-warn" role="alert">
+            The model this session used, {session.model}, is no longer available, so it cannot
+            continue. Choose another model above; the conversation is kept.
+          </div>
+        )}
         {notice && (
           <div className="banner banner-info row" role="status">
             <span>{notice}</span>
@@ -1197,6 +1266,32 @@ export function Chat({
           title={session.title}
           onClose={() => setSharing(false)}
         />
+      )}
+      {pickModel && (
+        <Modal
+          title={`Switch to ${pickModel.id}?`}
+          onClose={() => setPickModel(null)}
+          actions={
+            <>
+              <Button onClick={() => setPickModel(null)}>Cancel</Button>
+              <Button variant="primary" onClick={() => void changeModel(pickModel)}>
+                Switch model
+              </Button>
+            </>
+          }
+        >
+          <p>
+            The conversation is kept, but from now on {pickModel.id} answers it. It reads the whole
+            history afresh, may have a smaller context window, and may handle tools differently from{" "}
+            {session.model}.
+          </p>
+          {pickModel.external && (
+            <p>
+              <strong>This model is hosted outside this machine:</strong> everything in this
+              conversation from now on is sent to it.
+            </p>
+          )}
+        </Modal>
       )}
       {confirmDelete && (
         <Modal

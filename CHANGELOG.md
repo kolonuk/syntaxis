@@ -4,6 +4,11 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-04
+
+### Added
+- **Change the model of an existing session.** The model in the session header is a dropdown. Choosing another asks first: the conversation is kept, the new model reads it afresh, may have a smaller context window and may handle tools differently, and a hosted model you brought yourself would receive the conversation. The choice is checked like a new session's (the model must be enabled and in your allow-list), and it is refused while a run is going. When the session's model has been removed from the server, a banner says so and asks for another one. The session update route (`PATCH /api/sessions/{id}`) accepts `model` as `provider/model`.
+
 ## [0.2.4] - 2026-11-30
 
 ### Added
