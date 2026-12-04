@@ -292,23 +292,24 @@ describe("Hooks", () => {
       },
     });
     wrap(<HooksEditor />);
-    expect(await screen.findByText("gofmt -l .")).toBeTruthy();
+    expect(((await screen.findByLabelText("Command")) as HTMLInputElement).value).toBe(
+      "gofmt -l .",
+    );
     const help = screen.getByRole("link", { name: /How to write hooks/ }) as HTMLAnchorElement;
     expect(help.href).toContain("docs/agent.md#writing-hooks");
   });
 
-  it("adds a hook from a dialog and saves the JSON", async () => {
+  it("edits hooks as plain inputs, with the tools as a dropdown of tick boxes, and saves the JSON", async () => {
     const calls = api({ "GET /hooks": { hooks: "" }, "PUT /hooks": {} });
     wrap(<HooksEditor />);
     fireEvent.click(await screen.findByRole("button", { name: "Add a hook" }));
-    const dialog = screen.getByRole("dialog");
-    fireEvent.change(within(dialog).getByLabelText("Command"), {
-      target: { value: "npm run lint" },
-    });
-    fireEvent.change(within(dialog).getByLabelText(/^Tools/), {
-      target: { value: "write_file, patch_file" },
-    });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    const row = screen.getByRole("group", { name: "Hook 1" });
+    fireEvent.change(within(row).getByLabelText("Command"), { target: { value: "npm run lint" } });
+    // nothing ticked means every tool
+    expect(within(row).getByText("Every tool")).toBeTruthy();
+    fireEvent.click(within(row).getByLabelText("write_file"));
+    fireEvent.click(within(row).getByLabelText("patch_file"));
+    fireEvent.click(screen.getByRole("button", { name: "Save hooks" }));
     await waitFor(() => expect(calls.some((c) => c.method === "PUT")).toBe(true));
     const sent = JSON.parse(
       (calls.find((c) => c.method === "PUT")?.body as { hooks: string }).hooks,
@@ -316,6 +317,26 @@ describe("Hooks", () => {
     expect(sent).toEqual({
       hooks: [{ event: "post_tool", command: "npm run lint", tools: ["write_file", "patch_file"] }],
     });
+  });
+
+  it("keeps a tool that is not in the list, and deletes a hook", async () => {
+    const calls = api({
+      "GET /hooks": {
+        hooks:
+          '{"hooks":[{"event":"pre_tool","tools":["mcp__x__y"],"command":"true"},{"event":"post_tool","command":"make"}]}',
+      },
+      "PUT /hooks": {},
+    });
+    wrap(<HooksEditor />);
+    const first = await screen.findByRole("group", { name: "Hook 1" });
+    expect((within(first).getByLabelText("mcp__x__y") as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Delete hook 2" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save hooks" }));
+    await waitFor(() => expect(calls.some((c) => c.method === "PUT")).toBe(true));
+    const sent = JSON.parse(
+      (calls.find((c) => c.method === "PUT")?.body as { hooks: string }).hooks,
+    );
+    expect(sent).toEqual({ hooks: [{ event: "pre_tool", command: "true", tools: ["mcp__x__y"] }] });
   });
 });
 

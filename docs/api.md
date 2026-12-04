@@ -4,7 +4,7 @@ A small HTTP API for scripts and tools: list sessions, start one, send a message
 
 ## Tokens
 
-Create a token under **Settings → API tokens** with a name, a scope and an expiry. It is shown once and stored only as a hash. You can revoke it there at any time; an admin can too. Expired, revoked and disabled-user tokens stop working at once. Maximum 20 per user.
+Create a token under **Settings → API tokens** with a name, a scope and an expiry. It is shown once and stored only as a hash. You can revoke it there at any time, or delete it to take it off the list (a deleted token stops working too); an admin can revoke too. Deleting also frees a place under the maximum. Expired, revoked and disabled-user tokens stop working at once. Maximum 20 per user.
 
 Send it as a bearer token to the chat app's address (not the admin app):
 

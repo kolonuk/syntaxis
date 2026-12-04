@@ -484,7 +484,7 @@ pre {
   min-height: 0;
 }
 .sidebar {
-  width: 280px;
+  width: var(--side-w, 280px);
   border-right: 1px solid var(--border);
   background: var(--surface);
   overflow-y: auto;
@@ -1372,8 +1372,10 @@ a.btn {
   background: var(--accent);
   outline: none;
 }
-@media (max-width: 760px) {
-  .panel-resizer {
+@media (max-width: 860px) {
+  .panel-resizer,
+  .rail,
+  .side-panel .panel-minimise {
     display: none;
   }
 }
@@ -1466,4 +1468,148 @@ a.btn {
   .settings-nav button {
     width: auto;
   }
+}
+
+/* ---- dropdown of tick boxes ---- */
+.field > .label {
+  font-weight: 600;
+  font-size: var(--fs-sm);
+}
+.multiselect {
+  position: relative;
+}
+.multiselect > summary {
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+  cursor: pointer;
+  list-style: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.multiselect > summary::-webkit-details-marker {
+  display: none;
+}
+.multiselect > summary::after {
+  content: "▾";
+  margin-left: auto;
+  padding-left: var(--s2);
+  color: var(--text-muted);
+}
+.multiselect[open] > summary {
+  border-color: var(--accent);
+}
+.multiselect-list {
+  position: absolute;
+  z-index: 25;
+  left: 0;
+  right: 0;
+  margin-top: 2px;
+  max-height: 240px;
+  overflow-y: auto;
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--border);
+  border-radius: var(--r2);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+.multiselect-list .check {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  padding: var(--s1) 0;
+  cursor: pointer;
+}
+.hook-row {
+  margin: 0 0 var(--s4);
+  padding: var(--s3) var(--s4);
+  border: 1px solid var(--border);
+  border-radius: var(--r2);
+}
+.hook-row legend {
+  padding: 0 var(--s2);
+  font-weight: 600;
+}
+
+/* ---- minimising the side panels: a thin strip stays at the window's edge ---- */
+.sidebar-head {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  margin-bottom: var(--s2);
+}
+.sidebar-head .input {
+  flex: 1;
+  min-width: 0;
+}
+.panel-minimise {
+  flex: 0 0 auto;
+  min-width: 32px;
+  padding-inline: var(--s2);
+}
+.side-panel > .row {
+  align-items: center;
+  flex-wrap: nowrap;
+}
+.side-panel > .row > .grow {
+  min-width: 0;
+}
+.rail {
+  flex: 0 0 22px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: var(--s3) 0;
+  border: 0;
+  background: var(--surface);
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--fs-lg);
+  cursor: pointer;
+}
+.rail:hover,
+.rail:focus-visible {
+  background: var(--surface-2);
+  color: var(--text);
+  outline: none;
+}
+.rail-left {
+  border-right: 1px solid var(--border);
+}
+.rail-right {
+  order: 1;
+  border-left: 1px solid var(--border);
+}
+@media (min-width: 861px) {
+  .sidebar.minimised,
+  .side-panel.minimised {
+    display: none;
+  }
+}
+@media (max-width: 860px) {
+  /* a phone has the drawer and the sheet instead; minimised only matters beside the content */
+  .sidebar-head .panel-minimise {
+    display: inline-flex;
+  }
+}
+
+/* ---- sections in forms and dialogs ---- */
+.form-section {
+  margin: 0 0 var(--s4);
+  padding: var(--s3) var(--s4) var(--s1);
+  border: 1px solid var(--border);
+  border-radius: var(--r2);
+  background: var(--surface);
+}
+.form-section > h3 {
+  margin: 0 0 var(--s2);
+  font-size: var(--fs-sm);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.form-section > p.muted {
+  margin: 0 0 var(--s3);
 }

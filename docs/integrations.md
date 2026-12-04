@@ -31,7 +31,7 @@ In **New session**, pick a repository from a connected git service, or create on
 
 An automation starts a session by itself, as its owner and within their limits. Set them up under **Automations**.
 
-- **Schedule**: a [cron](https://en.wikipedia.org/wiki/Cron) expression and a time zone, at most every 5 minutes.
+- **Schedule**: a [cron](https://en.wikipedia.org/wiki/Cron) expression and a time zone, at most every 5 minutes. The time zone is chosen from a list and starts as your device's own.
 - **Watch**: runs when a source has something new. Sources: a GitHub release, a git branch or new tags, a Docker Hub image, an npm, PyPI or crates.io package, an RSS or Atom feed, a web page. Creating a watch records the current state, so it fires only for later changes. Watches are fetched through a client that refuses private addresses.
 - **Webhook**: a secret address, shown once, that anything can call: an [IFTTT](https://ifttt.com/maker_webhooks) "Make a web request", a GitHub webhook, a script.
 - **IFTTT out**: connect your Webhooks key and an automation can trigger one of your applets when it finishes.

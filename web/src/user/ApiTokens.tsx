@@ -61,7 +61,8 @@ export function ApiTokens() {
     <Card title="API tokens">
       <p className="muted">
         A token lets a script or tool use Syntaxis as you, with a limited scope. It is shown once,
-        stored only as a hash, and can be revoked here at any time. A token can never see your
+        stored only as a hash, and can be revoked or deleted here at any time. Deleting removes it
+        from the list, and stops it working if it was still valid. A token can never see your
         secrets or connections, change settings, hooks, commands or automations, open the terminal,
         edit files or make other tokens. See the API section of the docs for what each scope can
         reach.
@@ -101,7 +102,7 @@ export function ApiTokens() {
               </span>
               {!t.revoked && (
                 <Button
-                  variant="danger"
+                  variant="ghost"
                   onClick={async () => {
                     try {
                       await del(`/tokens/${t.id}`);
@@ -114,6 +115,21 @@ export function ApiTokens() {
                   Revoke
                 </Button>
               )}
+              <Button
+                variant="danger"
+                aria-label={`Delete ${t.name}`}
+                title="Remove this token from the list. A token that is still valid stops working."
+                onClick={async () => {
+                  try {
+                    await del(`/tokens/${t.id}?remove=1`);
+                    load();
+                  } catch (x) {
+                    toast(errText(x), "error");
+                  }
+                }}
+              >
+                Delete
+              </Button>
             </li>
           ))}
         </ul>

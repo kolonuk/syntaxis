@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { get, post, errText } from "../lib/api";
 import { applyTheme, loadPref, nextPref, type ThemePref } from "../lib/theme";
 import { clearUserData } from "../lib/queue";
@@ -10,6 +10,7 @@ import {
   Banner,
   Button,
   EmptyState,
+  FormSection,
   Input,
   Modal,
   Select,
@@ -29,6 +30,7 @@ import { Compare, type Capacity } from "./Parallel";
 import { RepoPicker, type RepoChoice } from "./RepoPicker";
 import { Settings, UsagePanel } from "./Settings";
 import { useMe, useRoute } from "./hooks";
+import { PanelResizer, Rail, isPhone, useMinimised, usePanelWidth } from "./panels";
 
 interface Session {
   environment?: { image: string; note: string };
@@ -166,53 +168,86 @@ function NewSession({
         </Banner>
       ) : (
         <>
-          <Input
-            label="Title (optional)"
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            placeholder="e.g. Add pagination to the API"
-          />
-          <Select
-            label="Model"
-            value={model}
-            onChange={(e) => setModel(e.target.value)}
-            options={models.map((m) => ({
-              value: m.id,
-              label:
-                m.id +
-                (m.recommended ? " — recommended" : "") +
-                (m.tools ? "" : " (chat only)") +
-                (m.external ? " (leaves this machine)" : ""),
-            }))}
-          />
-          <p className="muted">
-            Model names:{" "}
-            <a href={MODEL_NAMES_HELP} target="_blank" rel="noreferrer">
-              sizes and mixture of experts
-            </a>
-            ,{" "}
-            <a href={MODEL_QUANT_HELP} target="_blank" rel="noreferrer">
-              quantisation
-            </a>
-          </p>
-          <RepoPicker onChange={setRepo} />
-          <Select
-            label="Environment (the tools installed in the sandbox)"
-            value={template}
-            onChange={(e) => setTemplate(e.target.value)}
-            options={[
-              {
-                value: "",
-                label: "Default (or what the repository's devcontainer.json asks for)",
-              },
-              ...envs.map((x) => ({
-                value: x.name,
-                label: x.name + (x.description ? " — " + x.description : ""),
-              })),
-            ]}
-          />
+          <FormSection title="Session">
+            <Input
+              label="Title (optional)"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="e.g. Add pagination to the API"
+            />
+          </FormSection>
+          <FormSection title="Model">
+            <Select
+              label="Model"
+              value={model}
+              onChange={(e) => setModel(e.target.value)}
+              options={models.map((m) => ({
+                value: m.id,
+                label:
+                  m.id +
+                  (m.recommended ? " — recommended" : "") +
+                  (m.tools ? "" : " (chat only)") +
+                  (m.external ? " (leaves this machine)" : ""),
+              }))}
+            />
+            <p className="muted">
+              Model names:{" "}
+              <a href={MODEL_NAMES_HELP} target="_blank" rel="noreferrer">
+                sizes and mixture of experts
+              </a>
+              ,{" "}
+              <a href={MODEL_QUANT_HELP} target="_blank" rel="noreferrer">
+                quantisation
+              </a>
+            </p>
+          </FormSection>
+          <FormSection title="Code and tools">
+            <RepoPicker onChange={setRepo} />
+            <Select
+              label="Environment (the tools installed in the sandbox)"
+              value={template}
+              onChange={(e) => setTemplate(e.target.value)}
+              options={[
+                {
+                  value: "",
+                  label: "Default (or what the repository's devcontainer.json asks for)",
+                },
+                ...envs.map((x) => ({
+                  value: x.name,
+                  label: x.name + (x.description ? " — " + x.description : ""),
+                })),
+              ]}
+            />
+          </FormSection>
+          <FormSection title="How it works">
+            <Toggle
+              label="Plan first: the agent proposes a plan and changes nothing until you approve it"
+              checked={plan}
+              onChange={setPlan}
+            />
+            <fieldset style={{ border: 0, padding: 0, margin: 0 }}>
+              <legend style={{ fontWeight: 600, fontSize: "var(--fs-sm)", marginBottom: 8 }}>
+                How much should it ask you?
+              </legend>
+              {levels.map((l) => (
+                <button
+                  key={l.id}
+                  type="button"
+                  className="choice"
+                  aria-pressed={autonomy === l.id}
+                  onClick={() => setAutonomy(l.id)}
+                >
+                  <strong>{l.name}</strong>
+                  <small>{l.hint}</small>
+                </button>
+              ))}
+            </fieldset>
+          </FormSection>
           {cap && cap.max > 1 && (
-            <>
+            <FormSection
+              title="Parallel attempts"
+              hint="Run the same task several times at once and compare the results."
+            >
               <Input
                 label={`Parallel attempts (1 to ${cap.max}; ${cap.recommended} would run at once)`}
                 type="number"
@@ -235,30 +270,8 @@ function NewSession({
                   onChange={(e) => setTask(e.target.value)}
                 />
               )}
-            </>
+            </FormSection>
           )}
-          <Toggle
-            label="Plan first: the agent proposes a plan and changes nothing until you approve it"
-            checked={plan}
-            onChange={setPlan}
-          />
-          <fieldset style={{ border: 0, padding: 0, margin: 0 }}>
-            <legend style={{ fontWeight: 600, fontSize: "var(--fs-sm)", marginBottom: 8 }}>
-              How much should it ask you?
-            </legend>
-            {levels.map((l) => (
-              <button
-                key={l.id}
-                type="button"
-                className="choice"
-                aria-pressed={autonomy === l.id}
-                onClick={() => setAutonomy(l.id)}
-              >
-                <strong>{l.name}</strong>
-                <small>{l.hint}</small>
-              </button>
-            ))}
-          </fieldset>
         </>
       )}
     </Modal>
@@ -289,6 +302,9 @@ function Shell({
   const [dismissed2fa, setDismissed2fa] = useState(false);
   const [q, setQ] = useState("");
   const [drawer, setDrawer] = useState(false);
+  const sideSize = usePanelWidth("syntaxis.sessions-width", 200, 520, 280);
+  const [sideMin, setSideMin] = useMinimised("syntaxis.sessions-minimised");
+  const layoutRef = useRef<HTMLDivElement>(null);
   const [panelOpen, setPanelOpen] = useState(false);
 
   const refresh = useCallback(async () => {
@@ -410,15 +426,36 @@ function Shell({
           two-factor authentication to stop rotation.
         </Banner>
       )}
-      <div className="layout">
-        <nav className={`sidebar ${drawer ? "open" : ""}`} aria-label="Sessions">
-          <input
-            className="input"
-            aria-label="Search sessions"
-            placeholder="Search…"
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-          />
+      <div
+        className="layout"
+        ref={layoutRef}
+        style={{ ["--side-w" as string]: `${sideSize.width}px` }}
+      >
+        {sideMin && (
+          <Rail side="left" label="Show the sessions list" onClick={() => setSideMin(false)} />
+        )}
+        <nav
+          className={`sidebar ${drawer ? "open" : ""} ${sideMin ? "minimised" : ""}`}
+          aria-label="Sessions"
+        >
+          <div className="sidebar-head">
+            <input
+              className="input"
+              aria-label="Search sessions"
+              placeholder="Search…"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+            />
+            <Button
+              variant="ghost"
+              className="panel-minimise"
+              aria-label="Minimise the sessions list"
+              title="Minimise the sessions list"
+              onClick={() => (isPhone() ? setDrawer(false) : setSideMin(true))}
+            >
+              ‹
+            </Button>
+          </div>
           {sessions === null ? (
             <Skeleton />
           ) : sessions.length === 0 ? (
@@ -446,7 +483,22 @@ function Shell({
             ))
           )}
         </nav>
-        <main className="main" style={{ padding: view === "chat" && cur ? 0 : undefined }}>
+        {!sideMin && (
+          <PanelResizer
+            label="Resize the sessions list"
+            side="left"
+            size={sideSize}
+            box={layoutRef}
+          />
+        )}
+        <main
+          className="main"
+          style={
+            view === "chat" && cur
+              ? { padding: 0, overflow: "hidden" } // the session scrolls its own log; one scroller
+              : undefined
+          }
+        >
           {view === "settings" ? (
             <Settings me={me} reload={() => void reload()} onLogout={logout} />
           ) : view === "automations" ? (

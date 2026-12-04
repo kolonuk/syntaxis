@@ -421,6 +421,7 @@ type Store interface {
 	GetAPITokenByHash(ctx context.Context, hash string) (*APIToken, error)
 	ListAPITokens(ctx context.Context, userID int64) ([]APIToken, error)
 	RevokeAPIToken(ctx context.Context, userID, id int64, at time.Time) error
+	DeleteAPIToken(ctx context.Context, userID, id int64) error
 	TouchAPIToken(ctx context.Context, id int64, at time.Time) error
 	CreateShare(ctx context.Context, s Share) error
 	GetShareByHash(ctx context.Context, hash string) (*Share, error)

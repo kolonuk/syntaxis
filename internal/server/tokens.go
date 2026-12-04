@@ -215,6 +215,16 @@ func (a *App) handleTokenCreate(w http.ResponseWriter, r *http.Request) {
 func (a *App) handleTokenRevoke(w http.ResponseWriter, r *http.Request) {
 	uid := principal(r).Account.ID
 	id := pathIDParam(r, "id")
+	if r.URL.Query().Get("remove") == "1" {
+		// take it off the list; a token that is still valid is revoked by this too
+		if err := a.Store.DeleteAPIToken(r.Context(), uid, id); err != nil {
+			writeErr(w, http.StatusNotFound, "not found")
+			return
+		}
+		_, _ = a.Store.AppendAudit(r.Context(), fmt.Sprintf("user:%d", uid), "token.delete", fmt.Sprintf("token:%d", id), "")
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		return
+	}
 	if err := a.Store.RevokeAPIToken(r.Context(), uid, id, a.Now()); err != nil {
 		writeErr(w, http.StatusNotFound, "not found")
 		return

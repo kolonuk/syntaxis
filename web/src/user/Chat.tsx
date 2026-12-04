@@ -24,6 +24,7 @@ import { copyText } from "../lib/fences";
 import { commentsMessage, parseDiff } from "../lib/diff";
 import { ago } from "../lib/format";
 import { ShareDialog } from "./Shared";
+import { PanelResizer, Rail, isPhone, useMinimised, usePanelWidth } from "./panels";
 import { GradeBanner, SandboxAccessDialog, gradeLabel } from "./SandboxAccess";
 import { Files } from "./Files";
 import { RepoHooks } from "./RepoHooks";
@@ -90,26 +91,6 @@ interface Call {
   id: string;
   name: string;
   arguments: string;
-}
-
-const PANEL_MIN = 280;
-const PANEL_MAX = 800;
-const PANEL_KEY = "syntaxis.panel-width";
-const clampPanel = (w: number) => Math.max(PANEL_MIN, Math.min(PANEL_MAX, Math.round(w)));
-function loadPanelWidth(): number {
-  try {
-    const n = Number(localStorage.getItem(PANEL_KEY));
-    return n > 0 ? clampPanel(n) : 360;
-  } catch {
-    return 360;
-  }
-}
-function savePanelWidth(w: number) {
-  try {
-    localStorage.setItem(PANEL_KEY, String(w));
-  } catch {
-    /* storage unavailable: the width just is not remembered */
-  }
 }
 
 /** Turns stored messages into display items: text, and tool steps paired with their results. */
@@ -237,7 +218,8 @@ export function Chat({
   const [mcp, setMcp] = useState<McpServer[]>([]);
   const abort = useRef<AbortController | null>(null);
   const layout = useRef<HTMLDivElement>(null);
-  const [panelW, setPanelW] = useState(loadPanelWidth);
+  const panelSize = usePanelWidth("syntaxis.panel-width", 280, 800, 360);
+  const [panelMin, setPanelMin] = useMinimised("syntaxis.panel-minimised");
 
   const loadMessages = useCallback(async () => {
     setMsgs(await get<Msg[]>(`/sessions/${session.id}/messages`));
@@ -662,7 +644,7 @@ export function Chat({
     <div
       className="layout"
       ref={layout}
-      style={{ height: "100%", ["--panel-w" as string]: `${panelW}px` }}
+      style={{ height: "100%", ["--panel-w" as string]: `${panelSize.width}px` }}
     >
       <div className="main chat">
         <div className="chat-head">
@@ -1031,47 +1013,16 @@ export function Chat({
           </Suspense>
         )}
       </div>
-      <div
-        className="panel-resizer"
-        role="separator"
-        aria-orientation="vertical"
-        aria-label="Resize the side panel"
-        aria-valuemin={PANEL_MIN}
-        aria-valuemax={PANEL_MAX}
-        aria-valuenow={panelW}
-        tabIndex={0}
-        onPointerDown={(e) => {
-          e.currentTarget.setPointerCapture(e.pointerId);
-        }}
-        onPointerMove={(e) => {
-          if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
-          const box = layout.current?.getBoundingClientRect();
-          if (box) setPanelW(clampPanel(box.right - e.clientX));
-        }}
-        onPointerUp={(e) => {
-          e.currentTarget.releasePointerCapture(e.pointerId);
-          savePanelWidth(panelW);
-        }}
-        onKeyDown={(e) => {
-          const step = e.shiftKey ? 80 : 20;
-          const next =
-            e.key === "ArrowLeft"
-              ? panelW + step
-              : e.key === "ArrowRight"
-                ? panelW - step
-                : e.key === "Home"
-                  ? PANEL_MAX
-                  : e.key === "End"
-                    ? PANEL_MIN
-                    : null;
-          if (next === null) return;
-          e.preventDefault();
-          const w = clampPanel(next);
-          setPanelW(w);
-          savePanelWidth(w);
-        }}
-      />
-      <aside className={`side-panel ${panelOpen ? "open" : ""}`} aria-label="Session details">
+      {!panelMin && (
+        <PanelResizer label="Resize the side panel" side="right" size={panelSize} box={layout} />
+      )}
+      {panelMin && (
+        <Rail side="right" label="Show the session details" onClick={() => setPanelMin(false)} />
+      )}
+      <aside
+        className={`side-panel ${panelOpen ? "open" : ""} ${panelMin ? "minimised" : ""}`}
+        aria-label="Session details"
+      >
         <div className="row">
           <div className="grow">
             <Tabs
@@ -1094,6 +1045,15 @@ export function Chat({
             aria-label="Close panel"
           >
             ✕
+          </Button>
+          <Button
+            className="panel-minimise"
+            variant="ghost"
+            onClick={() => (isPhone() ? setPanelOpen(false) : setPanelMin(true))}
+            aria-label="Minimise the side panel"
+            title="Minimise the side panel"
+          >
+            ›
           </Button>
         </div>
         {panel === "output" && <Output lines={lines} running={running} phase={phase} />}

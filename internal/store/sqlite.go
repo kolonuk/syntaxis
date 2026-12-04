@@ -1717,6 +1717,13 @@ func (s *SQLite) RevokeAPIToken(ctx context.Context, userID, id int64, at time.T
 	return affected(res, err)
 }
 
+// DeleteAPIToken removes one of the user's tokens from the list altogether, whether or not it was
+// revoked (another user's id is not found). A deleted token stops working.
+func (s *SQLite) DeleteAPIToken(ctx context.Context, userID, id int64) error {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM api_tokens WHERE id=? AND user_id=?`, id, userID)
+	return affected(res, err)
+}
+
 func (s *SQLite) TouchAPIToken(ctx context.Context, id int64, at time.Time) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE api_tokens SET last_used_at=? WHERE id=?`, ts(at), id)
 	return err

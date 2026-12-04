@@ -248,3 +248,34 @@ func TestNewRoutesAreClosedToTokensByDefault(t *testing.T) {
 		t.Fatalf("only %d signed-in routes were checked", checked)
 	}
 }
+
+// A token can be taken off the list: revoked or not, and only by its owner.
+func TestAPITokenCanBeDeleted(t *testing.T) {
+	e := newEnv(t)
+	u := e.userSession("a@example.com")
+	other := e.userSession("b@example.com")
+	_, tok, _ := u.do("POST", "/api/tokens", map[string]any{"name": "ci", "scope": "read", "expires_days": 30})
+	id := itoa(int64(tok["id"].(float64)))
+	if code, _, _ := other.do("DELETE", "/api/tokens/"+id+"?remove=1", nil); code != 404 {
+		t.Fatalf("another user deleted a token: %d", code)
+	}
+	if code, _, _ := u.do("DELETE", "/api/tokens/"+id, nil); code != 200 { // revoke first
+		t.Fatal("revoke")
+	}
+	if code, _, _ := u.do("DELETE", "/api/tokens/"+id+"?remove=1", nil); code != 200 {
+		t.Fatalf("delete of a revoked token: %d", code)
+	}
+	if code, _, _ := u.do("DELETE", "/api/tokens/"+id+"?remove=1", nil); code != 404 {
+		t.Fatalf("a deleted token was found again: %d", code)
+	}
+	_, list, raw := u.do("GET", "/api/tokens", nil)
+	_ = list
+	if strings.Contains(string(raw), `"name":"ci"`) {
+		t.Fatalf("still listed: %s", raw)
+	}
+	// a token that is still valid can be deleted too, and stops working
+	_, tok2, _ := u.do("POST", "/api/tokens", map[string]any{"name": "live", "scope": "read", "expires_days": 30})
+	if code, _, _ := u.do("DELETE", "/api/tokens/"+itoa(int64(tok2["id"].(float64)))+"?remove=1", nil); code != 200 {
+		t.Fatal("delete of a live token")
+	}
+}

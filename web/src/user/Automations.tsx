@@ -8,6 +8,7 @@ import {
   Button,
   Card,
   EmptyState,
+  FormSection,
   Input,
   Modal,
   Select,
@@ -51,6 +52,22 @@ interface ModelOpt {
   recommended: boolean;
 }
 
+const deviceZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+
+/** Every time zone the browser knows, with the one in use and UTC always offered. */
+export function zoneOptions(current: string): { value: string; label: string }[] {
+  const known =
+    (Intl as unknown as { supportedValuesOf?: (k: string) => string[] }).supportedValuesOf?.(
+      "timeZone",
+    ) ?? [];
+  const all = new Set<string>(["UTC", ...known]);
+  if (current) all.add(current);
+  all.add(deviceZone());
+  return [...all]
+    .sort()
+    .map((z) => ({ value: z, label: z === deviceZone() ? `${z} (your device)` : z }));
+}
+
 const PRESETS = [
   { value: "0 * * * *", label: "Every hour" },
   { value: "0 9 * * *", label: "Every day at 09:00" },
@@ -64,7 +81,7 @@ const empty = (model: string): Draft => ({
   id: "",
   name: "",
   trigger: "schedule",
-  config: { cron: "0 9 * * *", tz: Intl.DateTimeFormat().resolvedOptions().timeZone },
+  config: { cron: "0 9 * * *", tz: deviceZone() },
   prompt: "",
   model,
   autonomy: "workspace",
@@ -150,131 +167,148 @@ function Editor({
         </>
       }
     >
-      <Input label="Name" value={d.name} onChange={(e) => setD({ ...d, name: e.target.value })} />
-      <Select
-        label="When should it run?"
-        value={d.trigger}
-        onChange={(e) => {
-          const t = e.target.value as Draft["trigger"];
-          setD({
-            ...d,
-            trigger: t,
-            config:
-              t === "schedule"
-                ? { cron: "0 9 * * *", tz: Intl.DateTimeFormat().resolvedOptions().timeZone }
-                : t === "watch"
-                  ? { kind: kinds.watch[0]?.id ?? "", interval_min: "30" }
-                  : {},
-          });
-        }}
-        options={[
-          { value: "schedule", label: "On a schedule" },
-          { value: "watch", label: "When something changes (a release, a tag, a feed, a page)" },
-          { value: "webhook", label: "When a web address is called (IFTTT, GitHub, a script)" },
-        ]}
-      />
-      {d.trigger === "schedule" && (
-        <>
-          <Select
-            label="Schedule"
-            value={preset}
-            onChange={(e) => e.target.value && cfg("cron", e.target.value)}
-            options={PRESETS}
-          />
-          <Input
-            label="Cron expression"
-            hint={`minute hour day-of-month month day-of-week; at most every ${kinds.min_schedule_minutes} minutes`}
-            value={d.config.cron ?? ""}
-            onChange={(e) => cfg("cron", e.target.value)}
-          />
-          <Input
-            label="Time zone"
-            hint="For example Europe/London"
-            value={d.config.tz ?? ""}
-            onChange={(e) => cfg("tz", e.target.value)}
-          />
-        </>
-      )}
-      {d.trigger === "watch" && (
-        <>
-          <Select
-            label="What to watch"
-            value={d.config.kind ?? ""}
-            onChange={(e) =>
-              setD({
-                ...d,
-                config: { kind: e.target.value, interval_min: d.config.interval_min ?? "30" },
-              })
-            }
-            options={kinds.watch.map((k) => ({ value: k.id, label: k.title }))}
-          />
-          {kind?.fields.map((f) => (
-            <Input
-              key={f.name}
-              label={f.label + (f.required ? "" : " (optional)")}
-              hint={f.hint}
-              value={d.config[f.name] ?? ""}
-              onChange={(e) => cfg(f.name, e.target.value)}
-            />
-          ))}
-          <Input
-            label="Check every (minutes)"
-            hint={`at least ${kinds.min_watch_minutes}`}
-            value={d.config.interval_min ?? "30"}
-            onChange={(e) => cfg("interval_min", e.target.value)}
-          />
-          <p className="muted">
-            Creating it remembers how things are now, so it only runs for what is new from here on.
-          </p>
-        </>
-      )}
-      {d.trigger === "webhook" && (
-        <p className="muted">
-          You get a secret web address when you save. Anything that can send a web request can use
-          it; the body of the request is passed to the run as information, not as instructions.
-        </p>
-      )}
-      <TextArea
-        label="What should it do?"
-        rows={4}
-        value={d.prompt}
-        onChange={(e) => setD({ ...d, prompt: e.target.value })}
-        placeholder="For example: A new release is out. Update the dependency, run the tests and open a pull request."
-      />
-      <Select
-        label="Model"
-        value={d.model}
-        onChange={(e) => setD({ ...d, model: e.target.value })}
-        options={models.map((m) => ({ value: m.id, label: m.id }))}
-      />
-      <Select
-        label="How much should it ask you?"
-        value={d.autonomy}
-        onChange={(e) => setD({ ...d, autonomy: e.target.value })}
-        options={[
-          { value: "ask", label: "Ask before running anything (waits for you)" },
-          { value: "workspace", label: "Automatic in the workspace (risky actions wait for you)" },
-          { value: "full", label: "Fully autonomous" },
-        ]}
-      />
-      <RepoPicker
-        onChange={(r) => setD({ ...d, repo: r && !r.create ? r : null })}
-        allowCreate={false}
-      />
-      {hasIFTTT && (
-        <Input
-          label="Tell IFTTT when it finishes (optional)"
-          hint="An IFTTT Webhooks event name; gets the name, the outcome and a short summary"
-          value={d.notify.ifttt_event ?? ""}
-          onChange={(e) => setD({ ...d, notify: { ifttt_event: e.target.value } })}
+      <FormSection title="Name">
+        <Input label="Name" value={d.name} onChange={(e) => setD({ ...d, name: e.target.value })} />
+      </FormSection>
+      <FormSection title="When it runs">
+        <Select
+          label="When should it run?"
+          value={d.trigger}
+          onChange={(e) => {
+            const t = e.target.value as Draft["trigger"];
+            setD({
+              ...d,
+              trigger: t,
+              config:
+                t === "schedule"
+                  ? { cron: "0 9 * * *", tz: deviceZone() }
+                  : t === "watch"
+                    ? { kind: kinds.watch[0]?.id ?? "", interval_min: "30" }
+                    : {},
+            });
+          }}
+          options={[
+            { value: "schedule", label: "On a schedule" },
+            { value: "watch", label: "When something changes (a release, a tag, a feed, a page)" },
+            { value: "webhook", label: "When a web address is called (IFTTT, GitHub, a script)" },
+          ]}
         />
+        {d.trigger === "schedule" && (
+          <>
+            <Select
+              label="Schedule"
+              value={preset}
+              onChange={(e) => e.target.value && cfg("cron", e.target.value)}
+              options={PRESETS}
+            />
+            <Input
+              label="Cron expression"
+              hint={`minute hour day-of-month month day-of-week; at most every ${kinds.min_schedule_minutes} minutes`}
+              value={d.config.cron ?? ""}
+              onChange={(e) => cfg("cron", e.target.value)}
+            />
+            <Select
+              label="Time zone"
+              hint="The schedule runs on this clock. It starts as your device's time zone."
+              value={d.config.tz || deviceZone()}
+              onChange={(e) => cfg("tz", e.target.value)}
+              options={zoneOptions(d.config.tz ?? "")}
+            />
+          </>
+        )}
+        {d.trigger === "watch" && (
+          <>
+            <Select
+              label="What to watch"
+              value={d.config.kind ?? ""}
+              onChange={(e) =>
+                setD({
+                  ...d,
+                  config: { kind: e.target.value, interval_min: d.config.interval_min ?? "30" },
+                })
+              }
+              options={kinds.watch.map((k) => ({ value: k.id, label: k.title }))}
+            />
+            {kind?.fields.map((f) => (
+              <Input
+                key={f.name}
+                label={f.label + (f.required ? "" : " (optional)")}
+                hint={f.hint}
+                value={d.config[f.name] ?? ""}
+                onChange={(e) => cfg(f.name, e.target.value)}
+              />
+            ))}
+            <Input
+              label="Check every (minutes)"
+              hint={`at least ${kinds.min_watch_minutes}`}
+              value={d.config.interval_min ?? "30"}
+              onChange={(e) => cfg("interval_min", e.target.value)}
+            />
+            <p className="muted">
+              Creating it remembers how things are now, so it only runs for what is new from here
+              on.
+            </p>
+          </>
+        )}
+        {d.trigger === "webhook" && (
+          <p className="muted">
+            You get a secret web address when you save. Anything that can send a web request can use
+            it; the body of the request is passed to the run as information, not as instructions.
+          </p>
+        )}
+      </FormSection>
+      <FormSection title="What it does">
+        <TextArea
+          label="What should it do?"
+          rows={4}
+          value={d.prompt}
+          onChange={(e) => setD({ ...d, prompt: e.target.value })}
+          placeholder="For example: A new release is out. Update the dependency, run the tests and open a pull request."
+        />
+        <Select
+          label="Model"
+          value={d.model}
+          onChange={(e) => setD({ ...d, model: e.target.value })}
+          options={models.map((m) => ({ value: m.id, label: m.id }))}
+        />
+        <Select
+          label="How much should it ask you?"
+          value={d.autonomy}
+          onChange={(e) => setD({ ...d, autonomy: e.target.value })}
+          options={[
+            { value: "ask", label: "Ask before running anything (waits for you)" },
+            {
+              value: "workspace",
+              label: "Automatic in the workspace (risky actions wait for you)",
+            },
+            { value: "full", label: "Fully autonomous" },
+          ]}
+        />
+      </FormSection>
+      <FormSection title="Repository">
+        <RepoPicker
+          onChange={(r) => setD({ ...d, repo: r && !r.create ? r : null })}
+          allowCreate={false}
+        />
+      </FormSection>
+      {hasIFTTT && (
+        <FormSection title="Afterwards">
+          <Input
+            label="Tell IFTTT when it finishes (optional)"
+            hint="An IFTTT Webhooks event name; gets the name, the outcome and a short summary"
+            value={d.notify.ifttt_event ?? ""}
+            onChange={(e) => setD({ ...d, notify: { ifttt_event: e.target.value } })}
+          />
+        </FormSection>
       )}
       {d.id && (
-        <Toggle
-          label="Switched on"
-          checked={d.enabled}
-          onChange={(v) => setD({ ...d, enabled: v })}
-        />
+        <FormSection title="Status">
+          <Toggle
+            label="Switched on"
+            checked={d.enabled}
+            onChange={(v) => setD({ ...d, enabled: v })}
+          />
+        </FormSection>
       )}
     </Modal>
   );

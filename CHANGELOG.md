@@ -4,6 +4,18 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+## [0.2.6] - 2026-12-04
+
+### Added
+- **Resizable, minimisable side panels.** The sessions list on the left can be resized like the details panel on the right. Each panel has a minimise button and leaves a thin strip at the window's edge that brings it back; sizes and the minimised state are remembered. A phone keeps the drawer and the sheet.
+- **Delete API tokens.** A token can be deleted from the list, revoked or not; a token that is still valid stops working. (`DELETE /api/tokens/{id}?remove=1`.)
+
+### Changed
+- **Hooks are plain fields.** Each hook in Settings is a block of inputs: when it runs, the tools as a dropdown of tick boxes (the nine tools a hook can use), the command and an optional time limit. There is no JSON editing unless the saved hooks cannot be shown as a list. The hooks documentation matches.
+- **The new session dialog and the automation editor are split into labelled, bordered sections.**
+- **The automation time zone is a list**, starting on the device's own time zone.
+- The session screen has one scroll area for the chat; before, a scrolling area sat inside another.
+
 ## [0.2.5] - 2026-12-04
 
 ### Added

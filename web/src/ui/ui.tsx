@@ -73,14 +73,16 @@ export function Input({
 
 export function Select({
   label,
+  hint,
   options,
   ...p
 }: SelectHTMLAttributes<HTMLSelectElement> & {
   label: string;
+  hint?: string;
   options: { value: string; label: string }[];
 }) {
   return (
-    <Field label={label}>
+    <Field label={label} hint={hint}>
       {(id) => (
         <select id={id} className="select" {...p}>
           {options.map((o) => (
@@ -91,6 +93,90 @@ export function Select({
         </select>
       )}
     </Field>
+  );
+}
+
+/** A labelled, bordered group of fields in a form or dialog. */
+export function FormSection({
+  title,
+  hint,
+  children,
+}: {
+  title: string;
+  hint?: string;
+  children: ReactNode;
+}) {
+  const id = useId();
+  return (
+    <section className="form-section" aria-labelledby={id}>
+      <h3 id={id}>{title}</h3>
+      {hint && <p className="muted">{hint}</p>}
+      {children}
+    </section>
+  );
+}
+
+/** A dropdown of tick boxes: nothing ticked means "all" (shown as emptyLabel). */
+export function MultiSelect({
+  label,
+  hint,
+  options,
+  value,
+  onChange,
+  emptyLabel,
+}: {
+  label: string;
+  hint?: string;
+  options: { value: string; label: string }[];
+  value: string[];
+  onChange: (v: string[]) => void;
+  emptyLabel: string;
+}) {
+  const id = useId();
+  const box = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    // close when the click is elsewhere, like a select
+    const away = (e: MouseEvent) => {
+      if (box.current?.open && !box.current.contains(e.target as Node)) box.current.open = false;
+    };
+    document.addEventListener("mousedown", away);
+    return () => document.removeEventListener("mousedown", away);
+  }, []);
+  // a value that is not offered (a saved choice from elsewhere) is still shown and kept
+  const all = [
+    ...options,
+    ...value
+      .filter((v) => !options.some((o) => o.value === v))
+      .map((v) => ({ value: v, label: v })),
+  ];
+  return (
+    <div className="field">
+      <span id={id} className="label">
+        {label}
+      </span>
+      <details className="multiselect" ref={box}>
+        <summary aria-labelledby={id} className="select">
+          {value.length === 0 ? emptyLabel : value.join(", ")}
+        </summary>
+        <div className="multiselect-list" role="group" aria-labelledby={id}>
+          {all.map((o) => (
+            <label key={o.value} className="check">
+              <input
+                type="checkbox"
+                checked={value.includes(o.value)}
+                onChange={(e) =>
+                  onChange(
+                    e.target.checked ? [...value, o.value] : value.filter((v) => v !== o.value),
+                  )
+                }
+              />{" "}
+              {o.label}
+            </label>
+          ))}
+        </div>
+      </details>
+      {hint && <span className="hint">{hint}</span>}
+    </div>
   );
 }
 

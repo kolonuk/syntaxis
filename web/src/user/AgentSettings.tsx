@@ -2,7 +2,18 @@
 import { useEffect, useState } from "react";
 import { del, errText, get, post, put } from "../lib/api";
 import { ago } from "../lib/format";
-import { Banner, Button, Card, Input, Modal, Select, Skeleton, TextArea, useToast } from "../ui/ui";
+import {
+  Banner,
+  Button,
+  Card,
+  Input,
+  Modal,
+  MultiSelect,
+  Select,
+  Skeleton,
+  TextArea,
+  useToast,
+} from "../ui/ui";
 import { RepoPicker } from "./RepoPicker";
 
 interface Note {
@@ -301,39 +312,64 @@ export function parseHooks(text: string): HookItem[] | null {
   }
 }
 
-/** Commands that run before or after the agent's tool calls. */
+/** The tools a hook can be limited to. */
+export const HOOK_TOOLS = [
+  { value: "run_shell", label: "run_shell: run a command" },
+  { value: "read_file", label: "read_file" },
+  { value: "write_file", label: "write_file" },
+  { value: "patch_file", label: "patch_file" },
+  { value: "apply_patch", label: "apply_patch" },
+  { value: "list_files", label: "list_files" },
+  { value: "search_files", label: "search_files" },
+  { value: "git", label: "git" },
+  { value: "fetch_url", label: "fetch_url" },
+];
+
+/** Commands that run before or after the agent's tool calls: one row of plain inputs per hook. */
 export function HooksEditor() {
   const toast = useToast();
   const [text, setText] = useState<string | null>(null);
+  const [rows, setRows] = useState<HookItem[]>([]);
   const [error, setError] = useState("");
-  const [raw, setRaw] = useState(false);
-  const [edit, setEdit] = useState<{ at: number; hook: HookItem; tools: string } | null>(null);
+  const [dirty, setDirty] = useState(false);
   useEffect(() => {
-    void get<{ hooks: string }>("/hooks").then((r) => setText(r.hooks));
+    void get<{ hooks: string }>("/hooks").then((r) => {
+      setText(r.hooks);
+      setRows(parseHooks(r.hooks) ?? []);
+    });
   }, []);
   if (text === null) return <Skeleton />;
-  const list = parseHooks(text);
+  const asList = parseHooks(text);
   async function save(next: string) {
     setError("");
     try {
       await put("/hooks", { hooks: next });
       setText(next);
-      setEdit(null);
+      setRows(parseHooks(next) ?? []);
+      setDirty(false);
       toast("Hooks saved.", "success");
     } catch (x) {
       setError(errText(x));
     }
   }
-  const write = (l: HookItem[]) => JSON.stringify({ hooks: l }, null, 2);
+  const change = (i: number, h: Partial<HookItem>) => {
+    setRows(rows.map((r, j) => (j === i ? { ...r, ...h } : r)));
+    setDirty(true);
+  };
+  const clean = (r: HookItem): HookItem => {
+    const h: HookItem = { event: r.event, command: r.command.trim() };
+    if (r.tools && r.tools.length) h.tools = r.tools;
+    if (r.timeout_seconds) h.timeout_seconds = r.timeout_seconds;
+    return h;
+  };
   return (
     <Card title="Hooks">
       <p className="muted">
-        A hook runs a command in the sandbox before (<code>pre_tool</code>) or after (
-        <code>post_tool</code>) the agent uses a tool. A pre hook that fails stops the tool call; a
-        post hook&apos;s output is shown to the agent, for example a formatter or a linter. Hooks
-        never ask for approval, so a command that would need it, or that is blocked, is not run. A
-        repository can add its own in <code>.syntaxis/hooks.json</code> (you are told when a session
-        uses them).
+        A hook runs a command in the sandbox before or after the agent uses a tool. A command that
+        fails <em>before</em> a tool stops that tool call; the output of one <em>after</em> a tool
+        is shown to the agent, for example a formatter or a linter. Hooks never ask for approval, so
+        a command that would need it, or that is blocked, is not run. A repository can add its own
+        in <code>.syntaxis/hooks.json</code> (you are told when a session uses them).
       </p>
       <p>
         <a href={HOOKS_HELP} target="_blank" rel="noreferrer">
@@ -341,13 +377,12 @@ export function HooksEditor() {
         </a>
       </p>
       {error && <Banner tone="danger">{error}</Banner>}
-      {raw || list === null ? (
+      {asList === null ? (
         <>
-          {list === null && (
-            <Banner tone="warn">
-              The saved hooks are not a list this screen can show, so they are shown as text.
-            </Banner>
-          )}
+          <Banner tone="warn">
+            The saved hooks are not a list this screen can show, so they are shown as text. Fix them
+            here, or clear the box to start again.
+          </Banner>
           <TextArea
             label="Hooks (JSON)"
             className="textarea code-editor"
@@ -357,131 +392,89 @@ export function HooksEditor() {
             placeholder={HOOK_EXAMPLE}
             onChange={(e) => setText(e.target.value)}
           />
-          <div className="row">
-            <Button variant="primary" onClick={() => void save(text)}>
-              Save hooks
-            </Button>
-            <Button variant="ghost" onClick={() => setText(HOOK_EXAMPLE)}>
-              Show an example
-            </Button>
-            {list !== null && (
-              <Button variant="ghost" onClick={() => setRaw(false)}>
-                Back to the list
-              </Button>
-            )}
-          </div>
+          <Button variant="primary" onClick={() => void save(text)}>
+            Save hooks
+          </Button>
         </>
       ) : (
         <>
-          {list.length === 0 ? (
+          {rows.length === 0 && (
             <p className="muted">
               You have no hooks. For example, run a formatter after every edit.
             </p>
-          ) : (
-            <ul className="list-rows">
-              {list.map((h, i) => (
-                <li key={i}>
-                  <div className="grow">
-                    <code>{h.command}</code>
-                    <div className="muted">
-                      {h.event === "pre_tool" ? "before" : "after"}{" "}
-                      {h.tools && h.tools.length > 0 ? h.tools.join(", ") : "every tool"}
-                    </div>
-                  </div>
-                  <Button
-                    variant="ghost"
-                    onClick={() =>
-                      setEdit({ at: i, hook: { ...h }, tools: (h.tools ?? []).join(", ") })
-                    }
-                  >
-                    Edit
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    aria-label={`Delete hook ${h.command}`}
-                    onClick={() => void save(write(list.filter((_, j) => j !== i)))}
-                  >
-                    Delete
-                  </Button>
-                </li>
-              ))}
-            </ul>
           )}
+          {rows.map((h, i) => (
+            <fieldset className="hook-row" key={i}>
+              <legend>Hook {i + 1}</legend>
+              <Select
+                label="Runs"
+                value={h.event}
+                onChange={(e) => change(i, { event: e.target.value as HookItem["event"] })}
+                options={[
+                  { value: "post_tool", label: "After a tool (a formatter or linter)" },
+                  { value: "pre_tool", label: "Before a tool (a failing command stops it)" },
+                ]}
+              />
+              <MultiSelect
+                label="Tools"
+                emptyLabel="Every tool"
+                options={HOOK_TOOLS}
+                value={h.tools ?? []}
+                onChange={(v) => change(i, { tools: v })}
+              />
+              <Input
+                label="Command"
+                hint="Runs in /workspace, for example gofmt -l . (up to 1000 characters)"
+                maxLength={1000}
+                value={h.command}
+                onChange={(e) => change(i, { command: e.target.value })}
+              />
+              <Input
+                label="Time limit (seconds, optional)"
+                hint="60 if empty; 300 at most."
+                type="number"
+                min={1}
+                max={300}
+                value={h.timeout_seconds ?? ""}
+                onChange={(e) =>
+                  change(i, {
+                    timeout_seconds: e.target.value ? Number(e.target.value) : undefined,
+                  })
+                }
+              />
+              <Button
+                variant="ghost"
+                aria-label={`Delete hook ${i + 1}`}
+                onClick={() => {
+                  setRows(rows.filter((_, j) => j !== i));
+                  setDirty(true);
+                }}
+              >
+                Delete this hook
+              </Button>
+            </fieldset>
+          ))}
           <div className="row">
             <Button
-              variant="primary"
-              onClick={() =>
-                setEdit({ at: -1, hook: { event: "post_tool", command: "" }, tools: "" })
-              }
+              disabled={rows.length >= 20}
+              title={rows.length >= 20 ? "At most 20 hooks" : undefined}
+              onClick={() => {
+                setRows([...rows, { event: "post_tool", command: "" }]);
+                setDirty(true);
+              }}
             >
               Add a hook
             </Button>
-            <Button variant="ghost" onClick={() => setRaw(true)}>
-              Edit as JSON
-            </Button>
-          </div>
-          {edit && (
-            <Modal
-              title={edit.at < 0 ? "Add a hook" : "Edit hook"}
-              onClose={() => setEdit(null)}
-              actions={
-                <>
-                  <Button onClick={() => setEdit(null)}>Cancel</Button>
-                  <Button
-                    variant="primary"
-                    disabled={!edit.hook.command.trim()}
-                    onClick={() => {
-                      const tools = edit.tools
-                        .split(",")
-                        .map((t) => t.trim())
-                        .filter(Boolean);
-                      const h: HookItem = { ...edit.hook, command: edit.hook.command.trim() };
-                      if (tools.length) h.tools = tools;
-                      else delete h.tools;
-                      void save(
-                        write(
-                          edit.at < 0 ? [...list, h] : list.map((x, j) => (j === edit.at ? h : x)),
-                        ),
-                      );
-                    }}
-                  >
-                    Save
-                  </Button>
-                </>
+            <Button
+              variant="primary"
+              disabled={!dirty || rows.some((r) => !r.command.trim())}
+              onClick={() =>
+                void save(rows.length ? JSON.stringify({ hooks: rows.map(clean) }, null, 2) : "")
               }
             >
-              <div className="stack">
-                <Select
-                  label="Runs"
-                  value={edit.hook.event}
-                  onChange={(e) =>
-                    setEdit({
-                      ...edit,
-                      hook: { ...edit.hook, event: e.target.value as HookItem["event"] },
-                    })
-                  }
-                  options={[
-                    { value: "post_tool", label: "After a tool (a formatter or linter)" },
-                    { value: "pre_tool", label: "Before a tool (a failing hook stops it)" },
-                  ]}
-                />
-                <Input
-                  label="Tools (optional)"
-                  hint="Comma separated, for example write_file, patch_file. Empty means every tool."
-                  value={edit.tools}
-                  onChange={(e) => setEdit({ ...edit, tools: e.target.value })}
-                />
-                <Input
-                  label="Command"
-                  hint="Runs in /workspace, for example gofmt -l ."
-                  value={edit.hook.command}
-                  onChange={(e) =>
-                    setEdit({ ...edit, hook: { ...edit.hook, command: e.target.value } })
-                  }
-                />
-              </div>
-            </Modal>
-          )}
+              Save hooks
+            </Button>
+          </div>
         </>
       )}
     </Card>
