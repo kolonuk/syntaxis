@@ -25,7 +25,7 @@ jobs:
         run: cd web && npm ci && npm run build
       - run: gofmt -l . | tee /dev/stderr | (! read)
       - run: go vet ./...
-      - uses: golangci/golangci-lint-action@v9
+      - uses: golangci/golangci-lint-action@v10
         with:
           version: latest
       - name: Tests (what needs something real that is not here is skipped and listed below)
