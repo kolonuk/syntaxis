@@ -140,6 +140,7 @@ syntaxis-build -t localhost/app:1 /workspace/app        # takes the arguments of
 buildah push localhost/app:1 oci-archive:/workspace/app.tar
 ```
 
+- Newer gVisor releases refuse what a build needs (release 20261231 does, 20261109 does not). `syntaxis-build` then stops and says so; build the image outside the sandbox, for example in CI. `runsc --version` on the host shows the release.
 - The default sandbox image has `buildah` and `crun`, and `syntaxis-build` runs the build with the settings that work under gVisor. A custom sandbox image needs the same two packages and the files in `images/sandbox` (`containers.conf`, `storage.conf`, `syntaxis-build`). They add about 110 MB to the image.
 - `RUN` steps run for real, in a user namespace with a single user, so the build runs as the sandbox user and files in a base image owned by other users are kept as that user.
 - The layers are kept in `/workspace/.containers`, with a full copy of each layer. They count against the workspace size limit. Delete the folder to reclaim the space.

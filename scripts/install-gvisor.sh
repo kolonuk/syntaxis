@@ -59,6 +59,12 @@ else
   [ -n "$BIN" ] || { echo "runsc not found in the package" >&2; exit 1; }
   mkdir -p "$PREFIX"
   install -m 0755 "$BIN" "$PREFIX/runsc"
+  # newer releases keep the sandbox itself in helper programs that must be next to runsc
+  if [ -d "$(dirname "$BIN")/gvisor-bin" ]; then
+    rm -rf "$PREFIX/gvisor-bin"
+    cp -R "$(dirname "$BIN")/gvisor-bin" "$PREFIX/gvisor-bin"
+    chmod -R u=rwX,go=rX "$PREFIX/gvisor-bin"
+  fi
   RUNSC="$PREFIX/runsc"
 fi
 echo "installed $($RUNSC --version | head -n 1)"

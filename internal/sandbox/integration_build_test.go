@@ -52,6 +52,15 @@ func TestIntegrationBuildAnImageInASandbox(t *testing.T) {
 	if r := sh("command -v syntaxis-build", 20*time.Second); r.ExitCode != 0 {
 		testenv.NotTested(t, "the sandbox image has no syntaxis-build (it is built without buildah)")
 	}
+	// a gVisor that applies Docker's seccomp profile refuses user namespaces, and with them every build:
+	// then the tool must stop at once and say so
+	if r := sh("unshare -U true", 20*time.Second); r.ExitCode != 0 {
+		r = sh("mkdir -p /workspace/app && cd /workspace/app && echo 'FROM scratch' > Dockerfile && syntaxis-build .", time.Minute)
+		if r.ExitCode != 1 || !strings.Contains(r.Stderr, "does not allow user namespaces") {
+			t.Fatalf("no clear reason: exit %d %q", r.ExitCode, r.Stderr)
+		}
+		testenv.NotTested(t, "building an image: this gVisor applies Docker's seccomp profile, which refuses user namespaces (only the message was checked)")
+	}
 	if r := sh("curl -s -m 10 -o /dev/null -w '%{http_code}' https://registry-1.docker.io/v2/", 30*time.Second); !strings.HasPrefix(strings.TrimSpace(r.Stdout), "401") {
 		testenv.NotTested(t, "the container registry is not reachable from sandboxes on this host")
 	}

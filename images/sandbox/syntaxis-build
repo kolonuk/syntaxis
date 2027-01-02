@@ -6,5 +6,10 @@
 #   buildah push localhost/app:1 oci-archive:/workspace/app.tar
 # Needs the sandbox network (a base image is pulled from its registry).
 # the image sets TMPDIR, XDG_RUNTIME_DIR and CONTAINERS_STORAGE_CONF; the first lives on a tmpfs
+if ! unshare -U true 2>/dev/null; then
+  echo "syntaxis-build: this server's gVisor does not allow user namespaces, which building an image needs." >&2
+  echo "Build the image outside the sandbox, for example in CI." >&2
+  exit 1
+fi
 mkdir -p "$XDG_RUNTIME_DIR" /workspace/.containers
 exec buildah build --isolation oci "$@"

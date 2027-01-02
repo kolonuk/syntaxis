@@ -19,4 +19,5 @@ else
 fi
 GVISOR_FORCE_BINARY=1 GVISOR_PREFIX=/opt/gv GVISOR_SKIP_REGISTER=1 sh /repo/scripts/install-gvisor.sh
 /opt/gv/runsc --version | head -n 1
+[ -x /opt/gv/gvisor-bin/gvisor_sentry ] || { echo "gVisor's helper programs were not installed next to runsc"; exit 1; }
 nft --version

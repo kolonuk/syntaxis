@@ -199,7 +199,7 @@ func cmdAdmin(args []string, out io.Writer) error {
 // A file or - (stdin) is an export from the admin app, which needs no master key, no database
 // and no trust in the server that produced it. With no file it reads the live database.
 func cmdAudit(args []string, in io.Reader, out io.Writer) error {
-	if len(args) == 0 || args[0] != "verify" || len(args) > 2 {
+	if len(args) == 0 || args[0] != "verify" || len(args) > 2 { //nolint:gosec // args[0] is read only when there is one
 		return errors.New("usage: syntaxis audit verify [file|-]")
 	}
 	var entries []audit.Entry

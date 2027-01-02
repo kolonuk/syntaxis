@@ -30,7 +30,11 @@ A security release. Update soon, and read "After updating".
 ### Fixed
 - `syntaxis rotate-key` left the database refusing the new key, and did not move two-factor seeds, provider keys, signing keys or shared links. It now moves everything in one step or changes nothing. See [change the master key](docs/backup-restore.md#change-the-master-key).
 - The email that warns about workspaces to be deleted was written to the log and never sent.
+- The installer left out the helper programs newer gVisor releases need on AlmaLinux, Rocky Linux, RHEL and Fedora, so sandboxes could not start there.
 - Dependencies with known vulnerabilities were updated.
+
+### Known problem
+- **Building images in a session does not work with newer gVisor releases.** They apply Docker's system call filter, which refuses the user namespaces a build needs. `syntaxis-build` now stops with that reason. Building worked with gVisor release 20261109 and fails with 20261231.
 
 ## [0.2.6] - 2026-12-04
 
