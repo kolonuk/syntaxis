@@ -74,7 +74,7 @@ func (a *App) handleConnections(w http.ResponseWriter, r *http.Request) {
 		}
 		out = append(out, map[string]any{
 			"kind": k, "connected": !missingRequired(k, creds), "account": rec.Account, "detail": rec.Detail,
-			"checked_at": rec.CheckedAt, "values": values, "stored": stored,
+			"checked_at": rec.CheckedAt, "values": values, "stored": stored, "scope": parseScope(rec.Sessions),
 		})
 	}
 	writeJSON(w, http.StatusOK, out)
@@ -116,9 +116,16 @@ func (a *App) handleConnectionPut(w http.ResponseWriter, r *http.Request) {
 	k := p.Kind()
 	var b struct {
 		Fields map[string]string `json:"fields"`
+		Scope  *credScope        `json:"scope"` // which sessions are given it; unset keeps what it was
 	}
 	if !decode(w, r, &b) {
 		return
+	}
+	if b.Scope != nil {
+		if err := a.checkScope(b.Scope); err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
 	}
 	// start from what is stored, so a single field (a new address, say) can be changed without
 	// typing the token again; a secret sent empty keeps its stored value
@@ -157,6 +164,13 @@ func (a *App) handleConnectionPut(w http.ResponseWriter, r *http.Request) {
 	if err := a.saveConnection(r.Context(), u.ID, k, creds, id); err != nil {
 		writeErr(w, http.StatusInternalServerError, "could not save the connection")
 		return
+	}
+	if b.Scope != nil {
+		if err := a.Store.SetConnectionSessions(r.Context(), u.ID, k.ID, b.Scope.stored()); err != nil {
+			writeErr(w, http.StatusInternalServerError, "could not save which sessions may use it")
+			return
+		}
+		_, _ = a.Store.AppendAudit(r.Context(), fmt.Sprintf("user:%d", u.ID), "connection.scope", "connection:"+k.ID, b.Scope.stored())
 	}
 	_, _ = a.Store.AppendAudit(r.Context(), fmt.Sprintf("user:%d", u.ID), "connection.save", "connection:"+k.ID, id.Account)
 	writeJSON(w, http.StatusOK, map[string]any{"account": id.Account, "detail": id.Detail})

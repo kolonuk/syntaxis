@@ -259,6 +259,9 @@ func (s *Service) CompleteToken(ctx context.Context, kind, token, newPassword st
 	if err != nil || u.Disabled {
 		return nil, ErrInvalidToken
 	}
+	if kind != TokenReset && u.PasswordHash != "" {
+		return nil, ErrInvalidToken // an invite or setup link sets the first password, never a later one
+	}
 	if err := CheckPasswordPolicy(newPassword, u.Email, u.Name); err != nil {
 		return nil, err
 	}
@@ -310,8 +313,11 @@ func (s *Service) Login(ctx context.Context, kind, email, password, ip string) (
 		return nil, ErrForbidden
 	}
 	ka, ki := attemptKeyAccount(kind, email), attemptKeyIP(ip)
-	if s.locked(ctx, ka) || s.locked(ctx, ki) {
-		return nil, ErrLocked
+	// the attempt is counted before the password is looked at, so guesses sent at the same moment
+	// cannot all slip in under the limit
+	locked, err := s.reserve(ctx, ka, ki)
+	if err != nil {
+		return nil, err
 	}
 	acct, err := s.Store.GetAccountByEmail(ctx, kind, email)
 	hash := dummyHash
@@ -320,11 +326,11 @@ func (s *Service) Login(ctx context.Context, kind, email, password, ip string) (
 	}
 	ok := VerifyPassword(password, hash) && err == nil && acct.PasswordHash != "" && !acct.Disabled
 	if !ok {
-		s.fail(ctx, ka)
-		s.fail(ctx, ki)
+		s.auditLockout(ctx, locked)
 		return nil, ErrInvalidCredentials
 	}
 	_ = s.Store.ClearAttempt(ctx, ka)
+	_ = s.Store.ReleaseAttempt(ctx, attemptRule(), ki)
 	res := &LoginResult{Account: acct, PasswordDaysLeft: -1}
 	res.NeedsMFA = acct.TOTPEnabled
 	if kind == store.KindAdmin && !acct.TOTPEnabled {
@@ -347,24 +353,24 @@ func (s *Service) Login(ctx context.Context, kind, email, password, ip string) (
 	return res, nil
 }
 
-func (s *Service) locked(ctx context.Context, key string) bool {
-	a, err := s.Store.GetAttempt(ctx, key)
-	return err == nil && s.now().Before(a.LockedUntil)
+func attemptRule() store.AttemptRule {
+	return store.AttemptRule{Max: MaxFailures, Window: FailureWindow, Lockout: LockoutDuration}
 }
 
-func (s *Service) fail(ctx context.Context, key string) {
-	a, err := s.Store.GetAttempt(ctx, key)
-	now := s.now()
-	if err != nil || now.Sub(a.WindowStart) > FailureWindow {
-		a = &store.Attempt{Key: key, WindowStart: now}
+// reserve counts an attempt against every key before it is checked. It returns the keys this attempt
+// used up, and ErrLocked if one is locked (or the count could not be kept: no count, no attempt).
+func (s *Service) reserve(ctx context.Context, keys ...string) ([]string, error) {
+	ok, locked, err := s.Store.ReserveAttempt(ctx, attemptRule(), s.now(), keys...)
+	if err != nil || !ok {
+		return nil, ErrLocked
 	}
-	a.Failures++
-	if a.Failures >= MaxFailures {
-		a.LockedUntil = now.Add(LockoutDuration)
-		a.Failures, a.WindowStart = 0, now
-		_, _ = s.Store.AppendAudit(ctx, "system", "lockout", key, "")
+	return locked, nil
+}
+
+func (s *Service) auditLockout(ctx context.Context, keys []string) {
+	for _, k := range keys {
+		_, _ = s.Store.AppendAudit(ctx, "system", "lockout", k, "")
 	}
-	_ = s.Store.PutAttempt(ctx, *a)
 }
 
 // rotationState applies the admin-controlled rotation policy. 2FA users are exempt.
@@ -417,11 +423,12 @@ func (s *Service) VerifyMFA(ctx context.Context, kind, sessionToken, code, ip st
 		return nil, ErrNoSession
 	}
 	key := attemptKeyAccount(kind, acct.Email) + ":mfa"
-	if s.locked(ctx, key) {
-		return nil, ErrLocked
+	locked, err := s.reserve(ctx, key)
+	if err != nil {
+		return nil, err
 	}
 	if !s.checkSecondFactor(ctx, acct, code) {
-		s.fail(ctx, key)
+		s.auditLockout(ctx, locked)
 		return nil, ErrInvalidCode
 	}
 	_ = s.Store.ClearAttempt(ctx, key)
@@ -451,7 +458,7 @@ func (s *Service) checkSecondFactor(ctx context.Context, a *store.Account, code 
 	return false
 }
 
-func (s *Service) totpAAD(kind string, id int64) string { return fmt.Sprintf("totp:%s:%d", kind, id) }
+func (s *Service) totpAAD(kind string, id int64) string { return vault.AADTOTP(kind, id) }
 
 func (s *Service) verifyTOTP(a *store.Account, code string) bool {
 	if len(a.TOTPSecret) == 0 || len(code) != 6 {

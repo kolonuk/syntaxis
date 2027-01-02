@@ -58,7 +58,7 @@ Usage:
   syntaxis audit verify [file|-]       check the audit log's hash chain: an export from the admin app (or - for stdin), or the live database when no file is given
   syntaxis doctor                      check Docker, gVisor, providers, SMTP and configuration
   syntaxis backup <dest.db>            write a consistent database backup
-  syntaxis rotate-key <old-key-file> <new-key-file>   re-encrypt all secrets under a new master key
+  syntaxis rotate-key <old-key-file> <new-key-file>   move everything encrypted to a new master key (stop the server first)
   syntaxis egress-rules <subnet> [resolver-ip] [gateway-ip] [llm-cidr...]   print the nftables ruleset for the sandbox network (apply as root on the Docker host with nft -f -)
   syntaxis docker-proxy [-listen addr] [-socket path] [-network name]   run the validating Docker API proxy (see docs/security.md)
   syntaxis version
@@ -205,8 +205,8 @@ func cmdAudit(args []string, in io.Reader, out io.Writer) error {
 	var entries []audit.Entry
 	var err error
 	file := ""
-	if rest := args[1:]; len(rest) == 1 {
-		file = rest[0]
+	if len(args) == 2 {
+		file = args[1] //nolint:gosec // the length is checked on the line above
 	}
 	switch {
 	case file == "-":
@@ -294,17 +294,15 @@ func cmdRotate(args []string, out io.Writer) error {
 		return err
 	}
 	defer st.Close()
-	ctx := context.Background()
-	users, _ := st.ListUsers(ctx)
-	var ids []int64
-	for _, u := range users {
-		ids = append(ids, u.ID)
-	}
-	n, err := secrets.RotateAll(ctx, st, oldV, newV, ids)
+	res, err := secrets.RotateAll(context.Background(), st, oldV, newV)
 	if err != nil {
-		return fmt.Errorf("rotation stopped after %d secrets (restore from backup before retrying): %w", n, err)
+		return err
 	}
-	fmt.Fprintf(out, "re-encrypted %d secrets. Provider keys, TOTP secrets and signing keys are rotated by re-saving them; restart with the new key.\n", n)
+	fmt.Fprintf(out, "re-encrypted %d values: secrets, two-factor seeds, provider keys, signing keys and shared links.\n", res.Resealed)
+	for _, u := range res.Unreadable {
+		fmt.Fprintf(out, "left as it was, the old key could not read it either: %s\n", u)
+	}
+	fmt.Fprintln(out, "Start Syntaxis with the new key. Keep the old key with any backup made before this.")
 	return nil
 }
 
@@ -555,6 +553,7 @@ func cmdServe() error {
 		mon.OnEvent = app.SandboxEvent
 		mon.Exhausted = func(user int64) bool { return app.CPUExhaustedFor(ctx, user) }
 		mon.DiskBytes = func(c context.Context, id string) (int64, error) { return sandbox.WorkspaceBytes(c, rt, id) }
+		mon.OnDisk = func(session string, n int64) { _ = st.SetWorkspaceBytes(ctx, session, n) }
 		app.Monitor = mon
 		go mon.Run(ctx)
 	} else {
@@ -579,7 +578,7 @@ func cmdServe() error {
 	go app.RunAutomations(ctx)
 	go app.RunEnvironments(ctx)
 	if rt != nil {
-		app.Lifecycle = &lifecycle.Job{Store: st, Runtime: rt, Mail: ml, BaseURL: cfg.BaseURL, Policy: lifecycle.Policy{RetentionDays: int(cfg.WorkspaceRetention / (24 * time.Hour)), WarnDays: 3}}
+		app.Lifecycle = &lifecycle.Job{Store: st, Runtime: rt, Mail: app.Mail, BaseURL: cfg.BaseURL, Policy: lifecycle.Policy{RetentionDays: int(cfg.WorkspaceRetention / (24 * time.Hour)), WarnDays: 3}}
 		go loop(ctx, 6*time.Hour, func() {
 			if res, err := app.Lifecycle.Run(ctx); err == nil && len(res.Deleted)+len(res.Warned) > 0 {
 				log.Info("workspace retention", "warned", len(res.Warned), "deleted", len(res.Deleted))

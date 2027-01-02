@@ -36,7 +36,18 @@ type riskRule struct {
 
 // ApprovalPolicy classifies commands. The pattern list is configurable.
 type ApprovalPolicy struct {
-	rules []riskRule
+	rules     []riskRule
+	protected map[string]bool // branches a push always asks about
+}
+
+// Protect adds branches that are never pushed to without asking (a session's base branch). main and
+// master always are.
+func (p *ApprovalPolicy) Protect(branches ...string) {
+	for _, b := range branches {
+		if b != "" {
+			p.protected[b] = true
+		}
+	}
 }
 
 type patternSpec struct{ pattern, reason string }
@@ -73,7 +84,7 @@ var DefaultRiskPatterns = []patternSpec{
 
 // NewApprovalPolicy builds a policy from the defaults plus extra patterns.
 func NewApprovalPolicy(extra ...string) (*ApprovalPolicy, error) {
-	p := &ApprovalPolicy{}
+	p := &ApprovalPolicy{protected: map[string]bool{"main": true, "master": true}}
 	for _, s := range DefaultRiskPatterns {
 		re, err := regexp.Compile(`(?i)` + s.pattern)
 		if err != nil {
@@ -107,57 +118,11 @@ func (p *ApprovalPolicy) Classify(command string) Risk {
 			return Risk{Risky: true, Reason: r.reason}
 		}
 	}
-	if reason, bad := rmOutsideWorkspace(cmd); bad {
+	// the command as it was written: line breaks separate commands
+	if reason := p.commandRisk(command, 0); reason != "" {
 		return Risk{Risky: true, Reason: reason}
 	}
 	return Risk{}
-}
-
-// rmOutsideWorkspace flags recursive rm whose targets are not clearly inside /workspace.
-func rmOutsideWorkspace(cmd string) (string, bool) {
-	for _, seg := range splitSegments(cmd) {
-		f := strings.Fields(seg)
-		if len(f) == 0 || f[0] != "rm" {
-			continue
-		}
-		recursive := false
-		var targets []string
-		for _, a := range f[1:] {
-			switch {
-			case a == "--recursive" || (strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && strings.ContainsAny(a, "rR")):
-				recursive = true
-			case strings.HasPrefix(a, "-"):
-			default:
-				targets = append(targets, a)
-			}
-		}
-		if !recursive {
-			continue
-		}
-		for _, t := range targets {
-			t = strings.Trim(t, `"'`)
-			if t == "" {
-				continue
-			}
-			if strings.ContainsAny(t, "$`") || strings.HasPrefix(t, "~") {
-				return "recursive delete with an unresolvable or home path", true
-			}
-			if strings.HasPrefix(t, "/") && !(t == wsPrefix || strings.HasPrefix(t, wsPrefix+"/")) {
-				return "recursive delete outside the workspace", true
-			}
-			if t == "/workspace" || t == "/workspace/" || t == "/workspace/*" {
-				return "recursive delete of the whole workspace", true
-			}
-			if strings.Contains(t, "..") {
-				return "recursive delete using a parent-directory path", true
-			}
-			if t == "*" || t == ".*" {
-				// glob in cwd: cwd is the workspace root
-				return "recursive delete of everything in the current directory", true
-			}
-		}
-	}
-	return "", false
 }
 
 func splitSegments(cmd string) []string {

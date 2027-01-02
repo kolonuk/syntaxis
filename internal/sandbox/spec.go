@@ -21,6 +21,8 @@ const (
 	LabelCreated = "io.syntaxis.created"
 	// LabelGrade records the sandbox grade the container was started with.
 	LabelGrade = "io.syntaxis.grade"
+	// LabelWorkspace names the workspace volume the container mounts.
+	LabelWorkspace = "io.syntaxis.workspace"
 	// LabelHelper marks the short-lived, never-started container used to write a file
 	// into a volume. The Docker proxy refuses to start it.
 	LabelHelper = "io.syntaxis.helper"
@@ -58,6 +60,8 @@ func ParseGrade(s string) (Grade, error) {
 type Options struct {
 	Grade Grade // empty means GradeGVisor
 	KVM   bool  // GradeDocker only: pass /dev/kvm through
+	// Workspace names the session's own workspace; empty is the user's old shared one.
+	Workspace string
 }
 
 // WorkspacePath is where the user's workspace volume is mounted.
@@ -127,6 +131,8 @@ type Spec struct {
 	NetworkDisabled bool
 	Init            bool
 	OpenStdin       bool // keep stdin open for attach (MCP stdio servers)
+	// Workspace is Options.Workspace: the only workspace the spec may mount.
+	Workspace string
 }
 
 // Mount is a named-volume mount. Host bind mounts are not representable on
@@ -140,10 +146,22 @@ type Mount struct {
 
 var gidRe = regexp.MustCompile(`^[0-9]{1,10}$`)
 
-var volRe = regexp.MustCompile(`^syntaxis-ws-u[0-9]+$`)
+var (
+	volRe       = regexp.MustCompile(`^syntaxis-ws-u[0-9]+(-s[a-z0-9]+)?$`)
+	workspaceRe = regexp.MustCompile(`^[a-z0-9]{1,64}$`)
+)
 
-// WorkspaceVolume is the per-user workspace volume name.
+// WorkspaceVolume is the volume a user's sessions shared before each session had its own. Sessions
+// made then, and sandboxes that belong to no session, still use it.
 func WorkspaceVolume(userID int64) string { return fmt.Sprintf("syntaxis-ws-u%d", userID) }
+
+// SessionVolume is the volume of one workspace of a user (empty: the old shared one).
+func SessionVolume(userID int64, workspace string) string {
+	if workspace == "" {
+		return WorkspaceVolume(userID)
+	}
+	return WorkspaceVolume(userID) + "-s" + workspace
+}
 
 // ContainerName is the per-session container name.
 func ContainerName(sessionID string) string { return "syntaxis-s-" + sanitize(sessionID) }
@@ -169,6 +187,9 @@ func BuildSpecFor(c Config, o Options, userID int64, sessionID string, env map[s
 	if err != nil {
 		return Spec{}, fmt.Errorf("%w: %w", ErrBadSpec, err)
 	}
+	if o.Workspace != "" && !workspaceRe.MatchString(o.Workspace) {
+		return Spec{}, fmt.Errorf("%w: bad workspace name %q", ErrBadSpec, o.Workspace)
+	}
 	runtime := c.Runtime
 	switch grade {
 	case GradeGVisor:
@@ -193,10 +214,13 @@ func BuildSpecFor(c Config, o Options, userID int64, sessionID string, env map[s
 			LabelUser:    fmt.Sprint(userID),
 			LabelSession: sessionID,
 			LabelGrade:   string(grade),
+
+			LabelWorkspace: SessionVolume(userID, o.Workspace),
 		},
-		Network: c.Network,
-		DNS:     c.DNS,
-		Mounts:  []Mount{{Volume: WorkspaceVolume(userID), Target: WorkspacePath}},
+		Workspace: o.Workspace,
+		Network:   c.Network,
+		DNS:       c.DNS,
+		Mounts:    []Mount{{Volume: SessionVolume(userID, o.Workspace), Target: WorkspacePath}},
 		Tmpfs: map[string]string{
 			"/tmp":      fmt.Sprintf("rw,exec,nosuid,size=%d", c.Limits.TmpfsBytes), // exec allowed: compilers and test runners run build output from here
 			"/run":      "rw,noexec,nosuid,size=16777216",
@@ -293,7 +317,7 @@ func Validate(s Spec, ownerID int64) error {
 	if s.PidsLimit <= 0 || s.MemoryBytes <= 0 || s.NanoCPUs <= 0 {
 		errs = append(errs, "pids, memory and CPU limits are required")
 	}
-	own := WorkspaceVolume(ownerID)
+	own := SessionVolume(ownerID, s.Workspace)
 	for _, m := range s.Mounts {
 		if m.Volume == DNSVolume && m.Target == "/etc/resolv.conf" && m.ReadOnly && m.Subpath == "resolv.conf" {
 			continue // the shared, read-only resolver config
@@ -301,7 +325,7 @@ func Validate(s Spec, ownerID int64) error {
 		if !volRe.MatchString(m.Volume) {
 			errs = append(errs, fmt.Sprintf("mount %q is not a workspace volume (host bind mounts and docker sockets are forbidden)", m.Volume))
 		} else if m.Volume != own {
-			errs = append(errs, fmt.Sprintf("volume %q does not belong to the session owner", m.Volume))
+			errs = append(errs, fmt.Sprintf("volume %q is not this session's workspace", m.Volume))
 		}
 		if strings.Contains(m.Target, "docker.sock") {
 			errs = append(errs, "docker socket mounts are forbidden")

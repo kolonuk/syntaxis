@@ -131,7 +131,7 @@ func TestTokensSingleUseAndExpiry(t *testing.T) {
 	s := open(t)
 	now := time.Now()
 	_ = s.PutToken(ctx, Token{Hash: "a", Kind: "invite", UserID: 1, ExpiresAt: now.Add(time.Hour)})
-	_ = s.PutToken(ctx, Token{Hash: "b", Kind: "invite", UserID: 1, ExpiresAt: now.Add(-time.Hour)})
+	_ = s.PutToken(ctx, Token{Hash: "b", Kind: "invite", UserID: 2, ExpiresAt: now.Add(-time.Hour)})
 	if _, err := s.ConsumeToken(ctx, "a", "reset", now); !errors.Is(err, ErrNotFound) {
 		t.Fatal("wrong kind consumed")
 	}
@@ -147,6 +147,18 @@ func TestTokensSingleUseAndExpiry(t *testing.T) {
 	}
 	if err := s.PutToken(ctx, Token{Hash: "a", Kind: "invite", UserID: 1}); !errors.Is(err, ErrConflict) {
 		t.Fatal("duplicate hash accepted")
+	}
+	// a newer link of the same account replaces the older ones, whatever they were for
+	_ = s.PutToken(ctx, Token{Hash: "c", Kind: "invite", UserID: 3, ExpiresAt: now.Add(time.Hour)})
+	_ = s.PutToken(ctx, Token{Hash: "d", Kind: "reset", UserID: 3, ExpiresAt: now.Add(time.Hour)})
+	_ = s.PutToken(ctx, Token{Hash: "e", Kind: "admin_setup", UserID: 3, ExpiresAt: now.Add(time.Hour)})
+	if _, err := s.PeekToken(ctx, "c", "invite", now); !errors.Is(err, ErrNotFound) {
+		t.Fatal("a replaced link is still valid")
+	}
+	for hash, kind := range map[string]string{"d": "reset", "e": "admin_setup"} { // admin 3 is not user 3
+		if _, err := s.ConsumeToken(ctx, hash, kind, now); err != nil {
+			t.Fatalf("%s: %v", kind, err)
+		}
 	}
 }
 
@@ -187,16 +199,35 @@ func TestAuthSessions(t *testing.T) {
 
 func TestAttempts(t *testing.T) {
 	s := open(t)
-	now := time.Now()
-	_ = s.PutAttempt(ctx, Attempt{Key: "ip:1", Failures: 3, WindowStart: now})
-	_ = s.PutAttempt(ctx, Attempt{Key: "ip:1", Failures: 4, WindowStart: now, LockedUntil: now.Add(time.Minute)})
-	a, err := s.GetAttempt(ctx, "ip:1")
-	if err != nil || a.Failures != 4 || a.LockedUntil.IsZero() {
+	rule := AttemptRule{Max: 3, Window: time.Minute, Lockout: 10 * time.Minute}
+	now := time.Unix(1_800_000_000, 0)
+	for i := 1; i <= 3; i++ {
+		ok, locked, err := s.ReserveAttempt(ctx, rule, now, "ip:1")
+		if err != nil || !ok || (len(locked) == 1) != (i == 3) {
+			t.Fatalf("attempt %d: %v %v %v", i, ok, locked, err)
+		}
+	}
+	// a locked key refuses, and the other key asked for with it is not counted
+	if ok, _, _ := s.ReserveAttempt(ctx, rule, now, "acct:a", "ip:1"); ok {
+		t.Fatal("a locked key allowed an attempt")
+	}
+	if _, err := s.GetAttempt(ctx, "acct:a"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("a refused attempt was counted: %v", err)
+	}
+	// releasing the attempt that caused the lock takes the lock back
+	if err := s.ReleaseAttempt(ctx, rule, "ip:1"); err != nil {
+		t.Fatal(err)
+	}
+	if a, err := s.GetAttempt(ctx, "ip:1"); err != nil || a.Failures != 2 || !a.LockedUntil.IsZero() {
 		t.Fatalf("%+v %v", a, err)
+	}
+	// the window ends: counting starts again
+	if ok, locked, _ := s.ReserveAttempt(ctx, rule, now.Add(2*time.Minute), "ip:1"); !ok || len(locked) != 0 {
+		t.Fatal("the window did not end")
 	}
 	_ = s.ClearAttempt(ctx, "ip:1")
 	if _, err := s.GetAttempt(ctx, "ip:1"); !errors.Is(err, ErrNotFound) {
-		t.Fatal("clear")
+		t.Fatalf("%v", err)
 	}
 }
 

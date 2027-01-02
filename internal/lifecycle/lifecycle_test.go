@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -49,6 +50,12 @@ func newFx(t *testing.T, createdDaysAgo int) *fx {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = f.rt.RemoveVolume(ctx, sandbox.WorkspaceVolume(f.uid)) })
+	// one session from before sessions had workspaces of their own, last used when the account was made
+	_ = st.SetSetting(ctx, legacyKey(f.uid), "1")
+	made := f.now.Add(-time.Duration(createdDaysAgo) * 24 * time.Hour)
+	if err := st.CreateChatSession(ctx, store.ChatSession{ID: "old", UserID: f.uid, Title: "Old work", Model: "m", CreatedAt: made, UpdatedAt: made}); err != nil {
+		t.Fatal(err)
+	}
 	f.j = &Job{Store: st, Runtime: f.rt, Mail: f.mail, Policy: Policy{RetentionDays: 30, WarnDays: 3}, BaseURL: "https://syntaxis.example.com", Now: func() time.Time { return f.now }}
 	return f
 }
@@ -138,5 +145,74 @@ func TestZeroRetentionKeepsForever(t *testing.T) {
 	f.j.Policy.RetentionDays = 0
 	if r, _ := f.j.Run(ctx); len(r.Deleted)+len(r.Warned) != 0 {
 		t.Fatal("0 must keep everything")
+	}
+}
+
+// session makes a session with a workspace of its own on the real Docker.
+func (f *fx) session(t *testing.T, id string, usedDaysAgo int) string {
+	t.Helper()
+	at := f.now.Add(-time.Duration(usedDaysAgo) * 24 * time.Hour)
+	if err := f.st.CreateChatSession(ctx, store.ChatSession{ID: id, Workspace: id, UserID: f.uid, Title: "Session " + id, Model: "m", CreatedAt: at, UpdatedAt: at}); err != nil {
+		t.Fatal(err)
+	}
+	v := sandbox.SessionVolume(f.uid, id)
+	if err := f.rt.EnsureVolume(ctx, v, map[string]string{sandbox.LabelManaged: "true"}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.rt.RemoveVolume(ctx, v) })
+	return v
+}
+
+func exists(volume string) bool {
+	return exec.Command("docker", "volume", "inspect", volume).Run() == nil
+}
+
+// Each workspace has its own clock: using one session does not keep another's files, and the files of
+// a session in use are not deleted because the rest of the account is idle.
+func TestEachSessionsWorkspaceExpiresOnItsOwn(t *testing.T) {
+	f := newFx(t, 2)
+	expired, soon, fresh := f.session(t, "aa", 40), f.session(t, "bb", 28), f.session(t, "cc", 1)
+	r, err := f.j.Run(ctx)
+	if err != nil || len(r.Deleted) != 1 || len(r.Warned) != 1 || len(f.mail.Sent) != 1 {
+		t.Fatalf("%+v %v", r, err)
+	}
+	if exists(expired) || !exists(soon) || !exists(fresh) || !f.volume() {
+		t.Fatal("the wrong workspace was deleted")
+	}
+	if b := f.mail.Sent[0].Body; !strings.Contains(b, "Session bb") || strings.Contains(b, "Session cc") {
+		t.Fatalf("the warning does not name the right session: %s", b)
+	}
+	// the next pass has nothing new to say or do
+	if r, _ := f.j.Run(ctx); len(r.Deleted)+len(r.Warned) != 0 || len(f.mail.Sent) != 1 {
+		t.Fatalf("repeated: %+v", r)
+	}
+	if _, err := f.st.GetChatSession(ctx, "aa"); err != nil {
+		t.Fatalf("the conversation must be kept: %v", err)
+	}
+}
+
+// Deleting a session frees its files, but not while a branch of it still uses them.
+func TestOrphansAreRemovedOnlyWhenTheLastSessionIsGone(t *testing.T) {
+	f := newFx(t, 1)
+	v := f.session(t, "aa", 1)
+	if err := f.st.CreateChatSession(ctx, store.ChatSession{ID: "branch", Workspace: "aa", UserID: f.uid, Title: "b", Model: "m", CreatedAt: f.now, UpdatedAt: f.now}); err != nil {
+		t.Fatal(err)
+	}
+	_ = f.st.DeleteChatSession(ctx, "aa")
+	if err := RemoveOrphans(ctx, f.st, f.rt, 0); err != nil || !exists(v) {
+		t.Fatalf("removed while a branch uses it: %v", err)
+	}
+	_ = f.st.DeleteChatSession(ctx, "branch")
+	if err := RemoveOrphans(ctx, f.st, f.rt, f.uid+1); err != nil || !exists(v) {
+		t.Fatalf("another user's clean-up removed it: %v", err)
+	}
+	if err := RemoveOrphans(ctx, f.st, f.rt, f.uid); err != nil || exists(v) {
+		t.Fatalf("not removed: %v", err)
+	}
+	if ws, _ := f.st.OrphanWorkspaces(ctx); len(ws) != 0 {
+		t.Fatalf("still listed: %+v", ws)
+	}
+	if !f.volume() {
+		t.Fatal("the shared volume of older sessions was removed")
 	}
 }

@@ -6,7 +6,7 @@ Use this to keep a copy of a Syntaxis install, and to bring it back on a new mac
 
 - **Install folder**: the folder `scripts/install.sh` was run in. It holds `.env` and `docker-compose.yml`.
 - **Master key**: the `SYNTAXIS_MASTER_KEY` line in `.env`. It encrypts every stored secret and every two-factor seed. A copy of the database cannot be read without it, and a wrong key is not noticed until something fails to decrypt.
-- **Workspace volume**: a Docker volume named `syntaxis-ws-u<user id>` that holds one user's session files.
+- **Workspace volume**: a Docker volume that holds the files of one session, named `syntaxis-ws-u<user id>-s<session id>`. Sessions made before version 0.3.0 share one per user, `syntaxis-ws-u<user id>`.
 - **Backup folder**: what `scripts/backup.sh` writes.
 
 ## What a backup holds
@@ -15,7 +15,7 @@ Use this to keep a copy of a Syntaxis install, and to bring it back on a new mac
 | --- | --- |
 | `syntaxis.db` | Everything Syntaxis keeps: accounts, sessions, notes, settings, the audit log, and the secrets and two-factor seeds in encrypted form. |
 | `env` | A copy of `.env`: the settings, the image versions and the master key. |
-| `volumes/syntaxis-ws-u<id>.tar` | The files in one workspace volume. |
+| `volumes/syntaxis-ws-u….tar` | The files in one workspace volume. |
 | `MANIFEST` | The date, the Syntaxis version and the image names. |
 | `SHA256SUMS` | A checksum of every other file. |
 
@@ -94,6 +94,31 @@ If the machine has a new address, set `SYNTAXIS_BASE_URL` (and `SYNTAXIS_ADMIN_U
 
 - `scripts/restore.sh` stops with "the master key in .env is not the backup's" and changes nothing. Copy the backup's `env` over `.env` (step 3), run the installer again (step 4) and restore.
 - If a server is started with another key over a restored database, it starts and refuses to store any new secret, but signing in with two-factor fails because the seed cannot be decrypted. **Health** and `docker compose exec syntaxis syntaxis doctor` report an error, `security.master-key`. Put the backup's `env` back as `.env` and run `sudo docker compose up -d --force-recreate syntaxis`.
+
+## Change the master key
+
+Do this if the key may have been seen by someone else. It moves everything the key encrypts (secrets, connections, two-factor seeds, provider keys, signing keys, shared links) to a new one.
+
+1. Make a backup: `sudo sh scripts/backup.sh`. It needs the old key, so keep the two together.
+2. Stop Syntaxis: `sudo docker compose stop syntaxis`. A running server would go on using the old key.
+3. Write both keys to files in a private folder. `65532` is the user Syntaxis runs as in its container.
+
+   ```sh
+   sudo install -d -m 700 /root/syntaxis-keys
+   sudo sh -c "sed -n 's/^SYNTAXIS_MASTER_KEY=//p' .env > /root/syntaxis-keys/old"
+   sudo sh -c "docker compose run --rm --no-deps -T syntaxis keygen > /root/syntaxis-keys/new"
+   sudo chown -R 65532:65532 /root/syntaxis-keys
+   ```
+
+4. Change the key:
+
+   ```sh
+   sudo docker compose run --rm --no-deps -T -v /root/syntaxis-keys:/keys:ro syntaxis rotate-key /keys/old /keys/new
+   ```
+
+   It prints how many values it moved. It is all or nothing: if it reports an error, the database is unchanged and still belongs to the old key. A value listed as "left as it was" could not be read with the old key either; enter it again in the app.
+5. Put the contents of `/root/syntaxis-keys/new` after `SYNTAXIS_MASTER_KEY=` in `.env`, then run `sudo docker compose up -d`.
+6. Sign in and check that **Health** shows no master key error. Then delete `/root/syntaxis-keys`.
 
 ## By hand
 

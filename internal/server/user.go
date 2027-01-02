@@ -70,7 +70,7 @@ func (a *App) UserHandler() http.Handler {
 			r.Get("/tokens", a.handleTokensList)
 			r.Post("/tokens", a.handleTokenCreate)
 			r.Delete("/tokens/{id}", a.handleTokenRevoke)
-			r.Get("/secrets", a.handleSecretNames)
+			r.Get("/secrets", a.handleSecrets)
 			r.Put("/secrets/{name}", a.handleSecretPut)
 			r.Delete("/secrets/{name}", a.handleSecretDelete)
 			r.Post("/workspace/keep", a.handleWorkspaceKeep)
@@ -101,6 +101,7 @@ func (a *App) UserHandler() http.Handler {
 			r.Get("/connections", a.handleConnections)
 			r.Put("/connections/{kind}", a.handleConnectionPut)
 			r.Delete("/connections/{kind}", a.handleConnectionDelete)
+			r.Put("/connections/{kind}/scope", a.handleConnectionScope)
 			r.Post("/connections/{kind}/test", a.handleConnectionTest)
 			r.Get("/connections/{kind}/repos", a.handleConnectionRepos)
 			r.Post("/connections/{kind}/repos", a.handleConnectionRepoCreate)
@@ -382,36 +383,6 @@ func (a *App) handleMyEgress(w http.ResponseWriter, r *http.Request) {
 
 // ---- secrets ----
 
-func (a *App) handleSecretNames(w http.ResponseWriter, r *http.Request) {
-	names, err := a.Secrets.Names(r.Context(), secrets.ScopeUser, principal(r).Account.ID)
-	if err != nil {
-		writeErr(w, 500, "could not list secrets")
-		return
-	}
-	if names == nil {
-		names = []string{}
-	}
-	writeJSON(w, 200, names) // names only, never values
-}
-
-func (a *App) handleSecretPut(w http.ResponseWriter, r *http.Request) {
-	var b struct {
-		Value string `json:"value"`
-	}
-	if !decode(w, r, &b) {
-		return
-	}
-	if b.Value == "" {
-		writeErr(w, 400, "the value is empty")
-		return
-	}
-	if err := a.Secrets.Put(r.Context(), secrets.ScopeUser, principal(r).Account.ID, chi.URLParam(r, "name"), b.Value); err != nil {
-		writeErr(w, 400, err.Error())
-		return
-	}
-	writeJSON(w, 200, map[string]bool{"ok": true})
-}
-
 func (a *App) handleSecretDelete(w http.ResponseWriter, r *http.Request) {
 	if err := a.Secrets.Delete(r.Context(), secrets.ScopeUser, principal(r).Account.ID, chi.URLParam(r, "name")); err != nil {
 		writeErr(w, 404, "not found")
@@ -527,7 +498,9 @@ func (a *App) newSession(ctx context.Context, u *store.User, b SessionParams) (s
 		title = "New session"
 	}
 	now := a.Now().UTC()
-	s := store.ChatSession{ID: newID(), UserID: u.ID, Title: title, ProviderID: provID, Model: modelName, Autonomy: b.Autonomy, State: "idle", CreatedAt: now, UpdatedAt: now, PlanMode: b.Plan, BatchID: b.batchID}
+	id := newID()
+	// its own workspace: what runs in this session cannot reach the files of another
+	s := store.ChatSession{ID: id, Workspace: id, UserID: u.ID, Title: title, ProviderID: provID, Model: modelName, Autonomy: b.Autonomy, State: "idle", CreatedAt: now, UpdatedAt: now, PlanMode: b.Plan, BatchID: b.batchID}
 	if p, err := a.Store.GetProvider(ctx, provID); err == nil && p.OwnerID > 0 {
 		// prompts to this one leave the machine: the audit log says which provider a session used
 		_, _ = a.Store.AppendAudit(ctx, "user:"+itoa(u.ID), "userprovider.use", "session:"+s.ID, p.DisplayName+" "+p.BaseURL)
@@ -673,13 +646,7 @@ func (a *App) handleSessionDelete(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if run := a.Runs.Get(s.ID); run != nil {
-		run.Stop()
-	}
-	if s.SandboxID != "" && a.Sandbox != nil {
-		_ = a.Sandbox.Destroy(r.Context(), s.ID, s.SandboxID)
-	}
-	if err := a.Store.DeleteChatSession(r.Context(), s.ID); err != nil {
+	if err := a.removeSession(r.Context(), s); err != nil {
 		writeErr(w, 500, "could not delete")
 		return
 	}
@@ -709,8 +676,8 @@ func (a *App) launchRun(ctx context.Context, s *store.ChatSession, u *store.User
 	if a.RunAgent == nil {
 		return &statusError{http.StatusServiceUnavailable, "the agent is not available"}
 	}
-	if full, used, limit := a.workspaceFull(ctx, u.ID, s.ID); full {
-		return &statusError{http.StatusInsufficientStorage, workspaceFullMessage(used, limit)}
+	if why := a.workspaceFull(ctx, s); why != "" {
+		return &statusError{http.StatusInsufficientStorage, why}
 	}
 	sc, uc := *s, *u
 	a.Terms.CloseSession(s.ID, "The agent started working, so the terminal was closed.")

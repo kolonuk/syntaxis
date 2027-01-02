@@ -42,7 +42,7 @@ Write-only values such as the mail password are stored encrypted as instance sec
 | `SYNTAXIS_IDLE_MINUTES` | `30` | Stop sandboxes idle this long |
 | `SYNTAXIS_SANDBOX_MAX_AGE_DAYS` | `7` | Destroy unused sandbox containers after this many days |
 | `SYNTAXIS_CPU_MINUTES_DAILY` | `240` | Core-minutes of CPU a user's sandboxes may use per day. `0` is unlimited. See [troubleshooting](pitfalls.md#resource-limits) |
-| `SYNTAXIS_WORKSPACE_RETENTION_DAYS` | `30` | Delete a user's workspace after this many days unused. `0` keeps it |
+| `SYNTAXIS_WORKSPACE_RETENTION_DAYS` | `30` | Delete a session's files after this many days unused. `0` keeps it |
 | `SYNTAXIS_PROXY_AUTH_ENABLED` | `false` | Trusted reverse-proxy header authentication |
 | `SYNTAXIS_PROXY_AUTH_HEADER` / `_TRUSTED` | `X-Forwarded-User` / – | Header name, and the only proxy addresses or CIDRs whose headers are trusted |
 | `SYNTAXIS_BOOTSTRAP_ADMIN_EMAIL` / `_PASSWORD` | – | Create the first admin on first boot. Prefer `syntaxis admin create`, and remove these after use |

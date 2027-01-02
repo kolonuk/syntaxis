@@ -24,7 +24,7 @@ func TestLiveAgentRunEndToEnd(t *testing.T) {
 	l := liveEnv(t)
 	u := l.userSession("a@example.com")
 	// a user secret that must reach the sandbox's commands but never the model
-	u.do("PUT", "/api/secrets/DEPLOY_TOKEN", map[string]string{"value": "tok-very-secret-123"})
+	u.do("PUT", "/api/secrets/DEPLOY_TOKEN", map[string]any{"value": "tok-very-secret-123", "scope": map[string]any{"every_session": true}})
 	_, s, _ := u.do("POST", "/api/sessions", map[string]string{"model": l.model})
 	id := s["id"].(string)
 	l.send(u, id, "Use the run_shell tool to run exactly this command: echo built-here > /workspace/out.txt && test -n \"$DEPLOY_TOKEN\" && echo has-token > /workspace/token-seen.txt. Then reply with the single word done.")

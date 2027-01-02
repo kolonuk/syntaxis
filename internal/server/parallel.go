@@ -213,13 +213,7 @@ func (a *App) handleParallelKeep(w http.ResponseWriter, r *http.Request) {
 		if s.ID == b.Session {
 			continue // its clone keeps the batch suffix, so its folder does not move
 		}
-		if run := a.Runs.Get(s.ID); run != nil {
-			run.Stop()
-		}
-		if s.SandboxID != "" && a.Sandbox != nil {
-			_ = a.Sandbox.Destroy(r.Context(), s.ID, s.SandboxID)
-		}
-		_ = a.Store.DeleteChatSession(r.Context(), s.ID)
+		_ = a.removeSession(r.Context(), &s)
 	}
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }

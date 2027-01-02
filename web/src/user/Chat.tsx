@@ -1274,8 +1274,8 @@ export function Chat({
           }
         >
           <p>
-            The conversation and its sandbox are removed. Your workspace files are kept until the
-            retention period ends.
+            The conversation, its sandbox and the files in its workspace are removed. Files are kept
+            if a branch of this session still uses them. Push or download what you need first.
           </p>
         </Modal>
       )}

@@ -4,6 +4,34 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+## [0.3.0] - 2027-01-02
+
+A security release. Update soon, and read "After updating".
+
+### After updating
+- **Limit your stored credentials.** Secrets and connections stored before this version are still given to every session, so nothing stops working. Settings → Secrets and Settings → Connections mark them "Every session"; choose the repositories that need each one.
+- **Sessions no longer share files.** A new session starts with its own empty workspace. Sessions made before this version keep the one they shared.
+- **Deleting a session deletes its files**, unless a branch of it still uses them.
+
+### Security
+- **The Docker proxy could be used to read files on the host.** A compromised Syntaxis server could have put a symbolic link in place of the sandboxes' resolver file and run as root in a sandbox by writing the user as `00`. The proxy now accepts only a plain resolver file, only numeric non-root users, no sandbox with access to the resolver volume, and no container setting it does not know (log drivers, masked paths, runtime annotations).
+- **Sign-in limits hold for guesses sent at the same moment.** Attempts are counted before the password or two-factor code is checked. At most four passwords are checked at once, so a flood of sign-ins cannot use up the server's memory.
+- **Only the newest invite, setup or reset link works.** Earlier links stop working when a new one is made or one is used, and an invite can never change the password of an account that has one.
+- **Each session is given only the credentials chosen for it, and has its own workspace.** See [what one session can reach](docs/security.md#what-one-session-can-reach).
+- **The agent asks before pushing to the base branch**, and the git tool accepts only plain branch names, so a name such as `+main` can no longer force a push.
+- **Approvals read the command line** instead of only looking for patterns: options before the action (`git -C dir push --force`, `kubectl -n prod delete`), full paths, wrappers such as `env` and `xargs`, nested shells, and downloads that are then run.
+- **Webhook and shared-link secrets are no longer written to the log.**
+
+### Changed
+- All of a user's workspaces together may hold four times the limit for one (20 GiB).
+- Unused workspaces expire one by one, and one email names the sessions concerned.
+- Releases are published only when CI has passed for the same commit.
+
+### Fixed
+- `syntaxis rotate-key` left the database refusing the new key, and did not move two-factor seeds, provider keys, signing keys or shared links. It now moves everything in one step or changes nothing. See [change the master key](docs/backup-restore.md#change-the-master-key).
+- The email that warns about workspaces to be deleted was written to the log and never sent.
+- Dependencies with known vulnerabilities were updated.
+
 ## [0.2.6] - 2026-12-04
 
 ### Added

@@ -60,7 +60,8 @@ for f in "$ABS"/volumes/*.tar; do
   [ -e "$f" ] || break
   v=$(basename "$f" .tar)
   case "$v" in syntaxis-ws-u[0-9]*) ;; *) die "unexpected volume name $v in the backup" ;; esac
-  docker volume create --label io.syntaxis.managed=true --label "io.syntaxis.user=${v#syntaxis-ws-u}" "$v" >/dev/null
+  u=${v#syntaxis-ws-u}; u=${u%%-*} # syntaxis-ws-u<user id>, or syntaxis-ws-u<user id>-s<workspace>
+  docker volume create --label io.syntaxis.managed=true --label "io.syntaxis.user=$u" "$v" >/dev/null
   tools -i -v "$v":/w "$IMG" tar -C /w -xpf - < "$f"
   echo "    $v"
   n=$((n + 1))

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import { useCallback, useEffect, useState } from "react";
 import { del, get, post, put, errText } from "../lib/api";
+import { SessionScope, noScope, scopeText, type Scope } from "./SessionScope";
 import { Badge, Banner, Button, Card, Input, Skeleton, useToast } from "../ui/ui";
 
 export interface ConnField {
@@ -26,6 +27,8 @@ export interface Conn {
   checked_at: string;
   values: Record<string, string>;
   stored: Record<string, boolean>;
+  /** which sessions are given it */
+  scope?: Scope;
 }
 
 export function useConnections() {
@@ -47,6 +50,7 @@ function ConnectionCard({ c, reload }: { c: Conn; reload: () => void }) {
   // the result of the last check, shown in the card until the next one; a toast alone is easy to miss
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
   const k = c.kind;
+  const [scope, setScope] = useState<Scope>(c.scope ?? noScope);
   // Only what the user (or an earlier save) has set is filled in. A default is shown as a
   // placeholder and applied by the server when the field is left empty, so nothing looks
   // configured that is not.
@@ -57,7 +61,7 @@ function ConnectionCard({ c, reload }: { c: Conn; reload: () => void }) {
     try {
       const fields: Record<string, string> = {};
       for (const f of k.fields) fields[f.name] = shown(f);
-      const r = await put<{ account: string }>(`/connections/${k.id}`, { fields });
+      const r = await put<{ account: string }>(`/connections/${k.id}`, { fields, scope });
       toast(`Connected as ${r.account}.`, "success");
       setResult({ ok: true, text: `Saved. The check passed: connected as ${r.account}.` });
       setVals({});
@@ -68,6 +72,15 @@ function ConnectionCard({ c, reload }: { c: Conn; reload: () => void }) {
       setResult({ ok: false, text: `Not saved. ${errText(x)}` });
     } finally {
       setBusy(false);
+    }
+  }
+  async function saveScope() {
+    try {
+      await put(`/connections/${k.id}/scope`, scope);
+      toast("Saved. It applies to the next command.", "success");
+      reload();
+    } catch (x) {
+      toast(errText(x), "error");
     }
   }
   async function test() {
@@ -90,6 +103,11 @@ function ConnectionCard({ c, reload }: { c: Conn; reload: () => void }) {
           <Badge>Not connected</Badge>
         )}
         {c.detail && <span className="muted">{c.detail}</span>}
+        {c.connected && (
+          <Badge tone={c.scope?.every_session ? "warn" : "neutral"}>
+            {scopeText(c.scope ?? noScope, k.git)}
+          </Badge>
+        )}
         <span className="grow" />
         {c.connected && <Button onClick={test}>Test again</Button>}
         <Button onClick={() => setOpen(!open)} aria-expanded={open}>
@@ -144,9 +162,17 @@ function ConnectionCard({ c, reload }: { c: Conn; reload: () => void }) {
               onChange={(e) => setVals({ ...vals, [f.name]: e.target.value })}
             />
           ))}
-          <Button variant="primary" type="submit" disabled={busy}>
-            {busy ? "Checking…" : "Test the connection and save"}
-          </Button>
+          <SessionScope value={scope} onChange={setScope} git={k.git} />
+          <div className="row">
+            <Button variant="primary" type="submit" disabled={busy}>
+              {busy ? "Checking…" : "Test the connection and save"}
+            </Button>
+            {c.connected && (
+              <Button type="button" onClick={() => void saveScope()}>
+                Save only which sessions get it
+              </Button>
+            )}
+          </div>
         </form>
       )}
     </Card>
@@ -161,9 +187,10 @@ export function Connections() {
     <div className="stack">
       <Banner>
         These are your own accounts. Nobody else, including admins, can see or use them. They are
-        checked when you save them, kept encrypted, and used only in your own sessions, where the
-        usual tools (git, gh, aws, az, gcloud, wrangler) find them. They are never shown to the
-        model. Use least-privilege, short-lived credentials where the service allows.
+        checked when you save them, kept encrypted, and given only to the sessions you choose, where
+        the usual tools (git, gh, aws, az, gcloud, wrangler) find them. Code in a session&apos;s
+        repository can read what that session is given. They are never shown to the model. Use
+        least-privilege, short-lived credentials where the service allows.
       </Banner>
       {data.map((c) => (
         <ConnectionCard key={c.kind.id} c={c} reload={reload} />

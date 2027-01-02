@@ -28,11 +28,11 @@ Each session has an autonomy level:
 | `workspace` (default) | Routine work runs; risky actions wait. |
 | `full` | Everything runs within limits; risky actions are still logged. |
 
-Risky means force pushes, deploys, cloud changes, `sudo`, deleting outside the workspace and opening pull requests. An approval request names the connections the command would use. Commands that target the local network are blocked at every level.
+Risky means force pushes, pushing to the branch the session started from (or `main` or `master`), deploys, cloud changes, `sudo`, running something just downloaded, deleting outside the workspace and opening pull requests. Pushing the session's own working branch does not ask. This catches mistakes; it cannot see what a script does inside ([more](security.md#what-is-enforced)). An approval request names the connections the command would use. Commands that target the local network are blocked at every level.
 
 ## Sessions
 
-Sessions are named from the first exchange; rename them at any time. If an admin has set a helper model, it does this and other small jobs, such as writing a commit message or a pull request's text when the agent leaves it out (see [configuration](configuration.md#providers-and-models)). An unused workspace is deleted after a warning email; the admin sets how long (default 30 days).
+Sessions are named from the first exchange; rename them at any time. If an admin has set a helper model, it does this and other small jobs, such as writing a commit message or a pull request's text when the agent leaves it out (see [configuration](configuration.md#providers-and-models)). Each session has its own files. They are deleted with the session, or when it has not been used for a while, after a warning email; the admin sets how long (default 30 days).
 
 ## Attachments
 
@@ -113,7 +113,7 @@ The model dropdown in the session header changes the model for the rest of the c
 
 - **Edit and resend** on your message sets that message and everything after it aside and runs the agent again from there. **Regenerate** on the last reply does the same with your original words. Set-aside messages stay in the history and the export.
 - Files the agent already changed are not restored by this. Use the **Checkpoints** tab.
-- **Branch from here** starts a new session with a copy of the conversation up to that reply, on the same model and workspace. For a repository session, the new session gets its own working branch starting where the old one is.
+- **Branch from here** starts a new session with a copy of the conversation up to that reply, on the same model. It shares the files of the session it came from. For a repository session, the new session gets its own working branch starting where the old one is.
 
 ## Plan first and reviewing changes
 

@@ -34,9 +34,12 @@ func TestAdminAccountsAreMaintainedFromTheAdminApp(t *testing.T) {
 		t.Fatalf("the link must be a URL fragment so it never reaches a log: %q", path)
 	}
 	second := int64(m["id"].(float64))
-	if code, _, _ := adm.do("POST", "/api/admins", map[string]string{"email": "second@example.com", "name": "x"}); code != 201 {
+	code, m, _ = adm.do("POST", "/api/admins", map[string]string{"email": "second@example.com", "name": "x"})
+	if code != 201 {
 		t.Fatalf("a second link for a still-pending admin must be allowed, got %d", code)
 	}
+	replaced := strings.TrimPrefix(path, "/#setup=")
+	path, _ = m["setup_path"].(string)
 	if code, _, _ := adm.do("POST", "/api/admins", map[string]string{"email": "not-an-email", "name": "x"}); code != 400 {
 		t.Fatalf("a bad email was accepted: %d", code)
 	}
@@ -50,6 +53,9 @@ func TestAdminAccountsAreMaintainedFromTheAdminApp(t *testing.T) {
 
 	// the link works once and the admin then has a password but still no 2FA
 	pub := e.client(e.admin.URL)
+	if code, _, _ := pub.do("POST", "/api/setup", map[string]string{"token": replaced, "password": pw}); code != 400 {
+		t.Fatalf("the first link still works after a second was made: %d", code)
+	}
 	tok := strings.TrimPrefix(path, "/#setup=")
 	if code, _, raw := pub.do("POST", "/api/setup", map[string]string{"token": tok, "password": pw}); code != 200 {
 		t.Fatalf("setup: %d %s", code, raw)

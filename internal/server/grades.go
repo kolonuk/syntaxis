@@ -39,14 +39,17 @@ func (a *App) gradesKVMEnabled(ctx context.Context) bool {
 	return a.gradesEnabled(ctx) && a.settingBool(ctx, settingGradesKVM, false)
 }
 
-// sandboxOptions says how a session's sandbox is started. It reads the grant from the store, never
+// sandboxOptions says how a session's sandbox is started and on which workspace. It reads the grant from the store, never
 // from the caller, and a grant counts only while the administrator still has the feature on.
 func (a *App) sandboxOptions(ctx context.Context, sessionID string) sandbox.Options {
 	s, err := a.Store.GetChatSession(ctx, sessionID)
-	if err != nil || s.Grade != string(sandbox.GradeDocker) || !a.gradesEnabled(ctx) {
-		return sandbox.Options{Grade: sandbox.GradeGVisor}
+	if err != nil { // a session that cannot be read gets nothing that belongs to another
+		return sandbox.Options{Grade: sandbox.GradeGVisor, Workspace: strings.ToLower(sessionID)}
 	}
-	return sandbox.Options{Grade: sandbox.GradeDocker, KVM: s.GradeKVM && a.gradesKVMEnabled(ctx)}
+	if s.Grade != string(sandbox.GradeDocker) || !a.gradesEnabled(ctx) {
+		return sandbox.Options{Grade: sandbox.GradeGVisor, Workspace: s.Workspace}
+	}
+	return sandbox.Options{Grade: sandbox.GradeDocker, KVM: s.GradeKVM && a.gradesKVMEnabled(ctx), Workspace: s.Workspace}
 }
 
 // gradeJSON is what the session screen needs: the grade, whether asking is possible, and the

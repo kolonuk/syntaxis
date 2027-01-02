@@ -88,6 +88,9 @@ type Connection struct {
 	Detail    string
 	Settings  map[string]string
 	CheckedAt time.Time
+	// Sessions says which sessions are given the credentials (see Secret.Sessions). PutConnection uses
+	// it only for a new connection; SetConnectionSessions changes it.
+	Sessions string
 }
 
 // Automation starts a run by itself: on a schedule, when a webhook is called, or when a watch finds
@@ -157,6 +160,7 @@ type Share struct {
 // restoring can also rewind the conversation.
 type CheckpointMark struct {
 	UserID    int64
+	Workspace string // checkpoints are numbered per workspace
 	Seq       int
 	SessionID string
 	MessageID int64
@@ -191,6 +195,13 @@ type Token struct {
 	UserID    int64
 	ExpiresAt time.Time
 	UsedAt    time.Time
+}
+
+// AttemptRule says how many attempts are allowed within a window and how long the lock after them lasts.
+type AttemptRule struct {
+	Max     int
+	Window  time.Duration
+	Lockout time.Duration
 }
 
 // Attempt tracks failed logins for rate limiting.
@@ -282,6 +293,9 @@ type ChatSession struct {
 	// updating a session can never raise or lower its grade by accident.
 	Grade    string
 	GradeKVM bool
+	// Workspace names the session's workspace volume: the id of the session it was made for, or empty for
+	// the one volume per user that sessions made before this shared. It is set when the session is made.
+	Workspace string
 }
 
 // GradeRequest is a user's request for a higher sandbox grade for one session, and what an
@@ -355,6 +369,10 @@ type Secret struct {
 	Name       string
 	Ciphertext []byte
 	CreatedAt  time.Time
+	// Sessions says which sessions' commands are given a user's secret: "*" for every session, or a JSON
+	// list of repositories. PutSecret uses it only for a new secret (none when empty);
+	// SetSecretSessions changes it.
+	Sessions string
 }
 
 // EgressEntry is a sandbox network metadata record.
@@ -413,8 +431,8 @@ type Store interface {
 
 	// checkpoint marks
 	PutCheckpointMark(ctx context.Context, m CheckpointMark) error
-	GetCheckpointMark(ctx context.Context, userID int64, seq int) (*CheckpointMark, error)
-	ListCheckpointMarks(ctx context.Context, userID int64) ([]CheckpointMark, error)
+	GetCheckpointMark(ctx context.Context, userID int64, workspace string, seq int) (*CheckpointMark, error)
+	ListCheckpointMarks(ctx context.Context, userID int64, workspace string) ([]CheckpointMark, error)
 
 	// shared session links
 	CreateAPIToken(ctx context.Context, t APIToken, hash string) (int64, error)
@@ -443,6 +461,18 @@ type Store interface {
 	UpsertPolicy(ctx context.Context, p Policy) (int64, error)
 	DeletePolicy(ctx context.Context, id int64) error
 
+	// Reseal passes every value sealed with the master key through fn, all or nothing (key rotation).
+	Reseal(ctx context.Context, settings []string, fn func(Sealed) ([]byte, error)) error
+
+	// workspaces and which sessions may use a credential
+	SetWorkspaceBytes(ctx context.Context, sessionID string, n int64) error
+	WorkspaceBytes(ctx context.Context, userID int64) (int64, error)
+	ListWorkspaces(ctx context.Context, userID int64) ([]Workspace, error)
+	OrphanWorkspaces(ctx context.Context) ([]Workspace, error)
+	WorkspaceRemoved(ctx context.Context, userID int64, name string) error
+	SetSecretSessions(ctx context.Context, scope string, ownerID int64, name, sessions string) error
+	SetConnectionSessions(ctx context.Context, userID int64, kind, sessions string) error
+
 	// recovery codes
 	ReplaceRecoveryCodes(ctx context.Context, kind string, id int64, hashes []string) error
 	UseRecoveryCode(ctx context.Context, kind string, id int64, hash string) (bool, error)
@@ -463,7 +493,11 @@ type Store interface {
 
 	// login attempts
 	GetAttempt(ctx context.Context, key string) (*Attempt, error)
-	PutAttempt(ctx context.Context, a Attempt) error
+	// ReserveAttempt counts an attempt for every key before it is checked, all or none: ok is false (and
+	// nothing is counted) when any of them is locked. locked names the keys this attempt used up.
+	ReserveAttempt(ctx context.Context, rule AttemptRule, now time.Time, keys ...string) (ok bool, locked []string, err error)
+	// ReleaseAttempt takes back one counted attempt (it turned out not to be a failure).
+	ReleaseAttempt(ctx context.Context, rule AttemptRule, key string) error
 	ClearAttempt(ctx context.Context, key string) error
 
 	// providers + models

@@ -394,6 +394,9 @@ func (a *Agent) runCall(ctx context.Context, call provider.ToolCall, known map[s
 	if !json.Valid(call.Arguments) {
 		return a.addToolResult(call, "error: tool arguments were not valid JSON", 0), ""
 	}
+	if a.Deps.Tools != nil && a.Deps.Tools.Exec != nil && !cfg.PlanPhase {
+		call.Arguments = a.Deps.Tools.NameBranch(ctx, call.Name, call.Arguments)
+	}
 	cmd, summary := Describe(call.Name, call.Arguments)
 	a.emit(EvToolCall, "id", call.ID, "tool", call.Name, "summary", a.redact(summary))
 

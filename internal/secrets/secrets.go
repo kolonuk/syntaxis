@@ -41,7 +41,7 @@ type Service struct {
 }
 
 func aad(scope string, owner int64, name string) string {
-	return fmt.Sprintf("%s:%d:%s", scope, owner, name)
+	return vault.AADSecret(scope, owner, name)
 }
 
 // Put stores or replaces a secret.
@@ -174,38 +174,4 @@ func (s *Service) Redactor(ctx context.Context, userID int64) (*redact.Redactor,
 		vals = append(vals, v)
 	}
 	return redact.New(vals...), nil
-}
-
-// RotateAll re-encrypts every secret from old to next (master key rotation).
-// It returns the number of rows rotated. Run offline; verify before discarding the old key.
-func RotateAll(ctx context.Context, st store.Store, old, next *vault.Vault, ownerIDs []int64) (int, error) {
-	n := 0
-	scopes := []struct {
-		scope string
-		owner int64
-	}{{ScopeInstance, 0}}
-	for _, id := range ownerIDs {
-		scopes = append(scopes, struct {
-			scope string
-			owner int64
-		}{ScopeUser, id})
-	}
-	for _, sc := range scopes {
-		rows, err := st.ListSecrets(ctx, sc.scope, sc.owner)
-		if err != nil {
-			return n, err
-		}
-		for _, r := range rows {
-			ct, err := vault.Rotate(old, next, r.Ciphertext, aad(sc.scope, sc.owner, r.Name))
-			if err != nil {
-				return n, fmt.Errorf("rotate %s/%d/%s: %w", sc.scope, sc.owner, r.Name, err)
-			}
-			r.Ciphertext = ct
-			if err := st.PutSecret(ctx, r); err != nil {
-				return n, err
-			}
-			n++
-		}
-	}
-	return n, nil
 }

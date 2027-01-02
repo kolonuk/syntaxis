@@ -120,7 +120,7 @@ func (m *Manager) CreateGrade(ctx context.Context, o Options, image string, user
 	if err := m.RT.EnsureNetwork(ctx, m.Cfg.Network); err != nil {
 		return "", fmt.Errorf("ensure network: %w", err)
 	}
-	if err := m.RT.EnsureVolume(ctx, WorkspaceVolume(userID), map[string]string{LabelManaged: "true", LabelUser: strconv.FormatInt(userID, 10)}); err != nil {
+	if err := m.RT.EnsureVolume(ctx, SessionVolume(userID, o.Workspace), map[string]string{LabelManaged: "true", LabelUser: strconv.FormatInt(userID, 10)}); err != nil {
 		return "", fmt.Errorf("ensure workspace: %w", err)
 	}
 	cfg := m.Config()

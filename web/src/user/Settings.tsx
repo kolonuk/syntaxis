@@ -22,6 +22,7 @@ import {
   useToast,
   VersionLabel,
 } from "../ui/ui";
+import { SessionScope, noScope, scopeText, type Scope } from "./SessionScope";
 import { ChangePassword, TwoFactorSetup } from "./Auth";
 import type { Me } from "./hooks";
 
@@ -76,14 +77,24 @@ export function UsagePanel() {
   );
 }
 
-function Secrets() {
+interface SecretItem {
+  name: string;
+  scope: Scope;
+  /** the connection it belongs to, which decides who gets it */
+  connection?: string;
+}
+
+export function Secrets() {
   const toast = useToast();
-  const [names, setNames] = useState<string[] | null>(null);
+  const [items, setItems] = useState<SecretItem[] | null>(null);
   // the secret being added (name "") or changed, in the pop-up
   const [edit, setEdit] = useState<{ name: string; isNew: boolean } | null>(null);
   const [value, setValue] = useState("");
+  const [scope, setScope] = useState<Scope>(noScope);
+  // the secret whose sessions are being chosen
+  const [scoping, setScoping] = useState<string | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
-  const load = () => get<string[]>("/secrets").then(setNames);
+  const load = () => get<SecretItem[]>("/secrets").then(setItems);
   useEffect(() => {
     void load();
   }, []);
@@ -91,7 +102,7 @@ function Secrets() {
     e.preventDefault();
     if (!edit) return;
     try {
-      await put(`/secrets/${edit.name}`, { value });
+      await put(`/secrets/${edit.name}`, edit.isNew ? { value, scope } : { value });
       setEdit(null);
       setValue("");
       toast("Secret saved.", "success");
@@ -100,23 +111,59 @@ function Secrets() {
       toast(errText(x), "error");
     }
   }
+  async function saveScope(e: FormEvent) {
+    e.preventDefault();
+    try {
+      await put(`/secrets/${scoping}`, { scope });
+      setScoping(null);
+      toast("Saved. It applies to the next command.", "success");
+      void load();
+    } catch (x) {
+      toast(errText(x), "error");
+    }
+  }
+  const everywhere = (items ?? []).filter((s) => !s.connection && s.scope.every_session).length;
   return (
     <Card title="Secrets and integrations">
       <p className="muted">
         Tokens you add here (GitHub, Cloudflare, cloud credentials) are encrypted, never shown
-        again, never sent to the model, and supplied to your sandbox commands. Changes apply
+        again, never sent to the model, and given to the commands of the sessions you choose. Code
+        in a session&apos;s repository can read what that session is given. Changes apply
         immediately; an open terminal needs reconnecting. Use least-privilege, short-lived
         credentials.
       </p>
-      {names === null ? (
+      {everywhere > 0 && (
+        <Banner tone="warn">
+          {everywhere === 1 ? "One secret is" : `${everywhere} secrets are`} given to every session,
+          whatever repository it is on. Choose Sessions to limit {everywhere === 1 ? "it" : "them"}.
+        </Banner>
+      )}
+      {items === null ? (
         <Skeleton lines={2} />
-      ) : names.length === 0 ? (
+      ) : items.length === 0 ? (
         <p className="muted">No secrets yet.</p>
       ) : (
         <ul className="list-rows">
-          {names.map((n) => (
+          {items.map(({ name: n, scope: sc, connection }) => (
             <li key={n}>
               <code className="grow">{n}</code>
+              {connection ? (
+                <span className="muted">Follows your {connection} connection</span>
+              ) : (
+                <>
+                  <Badge tone={sc.every_session ? "warn" : "neutral"}>{scopeText(sc)}</Badge>
+                  <Button
+                    variant="ghost"
+                    aria-label={`Sessions that get ${n}`}
+                    onClick={() => {
+                      setScope(sc);
+                      setScoping(n);
+                    }}
+                  >
+                    Sessions
+                  </Button>
+                </>
+              )}
               <Button variant="ghost" onClick={() => setEdit({ name: n, isNew: false })}>
                 Replace value
               </Button>
@@ -127,7 +174,13 @@ function Secrets() {
           ))}
         </ul>
       )}
-      <Button variant="primary" onClick={() => setEdit({ name: "", isNew: true })}>
+      <Button
+        variant="primary"
+        onClick={() => {
+          setScope(noScope);
+          setEdit({ name: "", isNew: true });
+        }}
+      >
         Add a secret
       </Button>
       {edit && (
@@ -161,6 +214,25 @@ function Secrets() {
               onChange={(e) => setValue(e.target.value)}
               required
             />
+            {edit.isNew && <SessionScope value={scope} onChange={setScope} />}
+          </form>
+        </Modal>
+      )}
+      {scoping && (
+        <Modal
+          title={`Sessions that get ${scoping}`}
+          onClose={() => setScoping(null)}
+          actions={
+            <>
+              <Button onClick={() => setScoping(null)}>Cancel</Button>
+              <Button variant="primary" type="submit" form="scope-form">
+                Save
+              </Button>
+            </>
+          }
+        >
+          <form id="scope-form" onSubmit={(e) => void saveScope(e)}>
+            <SessionScope value={scope} onChange={setScope} />
           </form>
         </Modal>
       )}

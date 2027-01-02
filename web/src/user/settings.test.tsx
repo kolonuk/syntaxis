@@ -6,7 +6,8 @@ import { ToastProvider } from "../ui/ui";
 import { Connections } from "./Connections";
 import { McpTools } from "./McpTools";
 import { CommandsEditor, HooksEditor, Notes, parseHooks } from "./AgentSettings";
-import { SETTINGS_GROUPS, Settings, UsagePanel } from "./Settings";
+import { Secrets, SETTINGS_GROUPS, Settings, UsagePanel } from "./Settings";
+import { scopeText } from "./SessionScope";
 import { ApiTokens } from "./ApiTokens";
 import { Files, FILES_POLL_MS } from "./Files";
 
@@ -478,5 +479,112 @@ describe("MCP tools: your own credentials", () => {
     fireEvent.click(await screen.findByRole("switch", { name: "On" }));
     expect(await screen.findByText(/add your own NOTES_TOKEN first/)).toBeTruthy();
     expect(screen.getByText(/will not turn on/)).toBeTruthy();
+  });
+});
+
+describe("Which sessions get a credential", () => {
+  const github = {
+    kind: kind(
+      "github",
+      "GitHub",
+      [{ name: "GITHUB_TOKEN", label: "Token", secret: true, required: true }],
+      true,
+    ),
+    connected: true,
+    account: "ann",
+    detail: "",
+    checked_at: "",
+    values: {},
+    stored: { GITHUB_TOKEN: true },
+    scope: { every_session: false, repos: [] },
+  };
+  const repos = [
+    {
+      full_name: "Acme/Widgets",
+      description: "",
+      private: true,
+      clone_url: "https://github.com/Acme/Widgets.git",
+      default_branch: "main",
+    },
+  ];
+
+  it("says it in a few words", () => {
+    expect(scopeText({ every_session: true, repos: [] })).toBe("Every session");
+    expect(scopeText({ every_session: false, repos: [] })).toBe("No session yet");
+    expect(scopeText({ every_session: false, repos: [] }, true)).toBe(
+      "Sessions on its repositories",
+    );
+    expect(scopeText({ every_session: false, repos: ["github:a/b"] })).toBe("Sessions on a/b");
+  });
+
+  it("warns about secrets every session gets, and limits one to a repository", async () => {
+    const calls = api({
+      "GET /secrets": [
+        { name: "GITHUB_TOKEN", scope: { every_session: true, repos: [] }, connection: "GitHub" },
+        { name: "NPM_TOKEN", scope: { every_session: true, repos: [] } },
+      ],
+      "GET /connections": [github],
+      "GET /connections/github/repos": repos,
+      "PUT /secrets/NPM_TOKEN": { ok: true },
+    });
+    wrap(<Secrets />);
+    // a connection's own token follows the connection and is not counted or offered here
+    expect(await screen.findByText(/One secret is given to every session/)).toBeTruthy();
+    expect(screen.getByText("Follows your GitHub connection")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Sessions that get GITHUB_TOKEN" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Sessions that get NPM_TOKEN" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    fireEvent.change(dialog.getByLabelText("Sessions that get it"), {
+      target: { value: "chosen" },
+    });
+    await dialog.findByRole("option", { name: /Acme\/Widgets/ });
+    fireEvent.change(dialog.getByLabelText("Repository"), { target: { value: "Acme/Widgets" } });
+    fireEvent.click(dialog.getByRole("button", { name: "Add repository" }));
+    // adding to the list does not send the form
+    expect(calls.some((c) => c.method === "PUT")).toBe(false);
+    fireEvent.click(dialog.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(calls.find((c) => c.method === "PUT")?.body).toEqual({
+        scope: { every_session: false, repos: ["github:acme/widgets"] },
+      }),
+    );
+  });
+
+  it("gives a new secret to no session unless the user chooses", async () => {
+    const calls = api({
+      "GET /secrets": [],
+      "GET /connections": [],
+      "PUT /secrets/NEW_TOKEN": { ok: true },
+    });
+    wrap(<Secrets />);
+    fireEvent.click(await screen.findByRole("button", { name: "Add a secret" }));
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "NEW_TOKEN" } });
+    fireEvent.change(screen.getByLabelText("Value"), { target: { value: "v" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save secret" }));
+    await waitFor(() =>
+      expect(calls.find((c) => c.method === "PUT")?.body).toEqual({
+        value: "v",
+        scope: { every_session: false, repos: [] },
+      }),
+    );
+  });
+
+  it("changes a connection's sessions without the token", async () => {
+    const calls = api({
+      "GET /connections": [github],
+      "PUT /connections/github/scope": { every_session: true, repos: [] },
+    });
+    wrap(<Connections />);
+    expect(await screen.findByText("Sessions on its repositories")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Show settings" }));
+    fireEvent.change(screen.getByLabelText("Sessions that get it"), { target: { value: "every" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save only which sessions get it" }));
+    await waitFor(() =>
+      expect(calls.find((c) => c.method === "PUT")).toMatchObject({
+        path: "/connections/github/scope",
+        body: { every_session: true, repos: [] },
+      }),
+    );
   });
 });

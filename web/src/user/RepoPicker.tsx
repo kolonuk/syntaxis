@@ -28,6 +28,7 @@ export function RepoPicker({
   legend = "Repository (optional)",
   noneLabel = "No repository: an empty workspace",
   autoSelect = false,
+  note = true,
 }: {
   onChange: (r: RepoChoice | null) => void;
   allowCreate?: boolean;
@@ -35,6 +36,8 @@ export function RepoPicker({
   noneLabel?: string;
   /** Choose the service at once when only one is connected, so its repositories are listed. */
   autoSelect?: boolean;
+  /** Say what a session does with the repository. */
+  note?: boolean;
 }) {
   const { data } = useConnections();
   const [kind, setKind] = useState("");
@@ -138,10 +141,12 @@ export function RepoPicker({
               <Toggle label="Private" checked={priv} onChange={setPriv} />
             </>
           )}
-          <p className="muted">
-            The agent works in a clone on its own branch and can open a pull request. Your other
-            branches are not touched.
-          </p>
+          {note && (
+            <p className="muted">
+              The agent works in a clone on its own branch and can open a pull request. Your other
+              branches are not touched.
+            </p>
+          )}
         </>
       )}
     </fieldset>

@@ -30,7 +30,7 @@ Password resets need working SMTP (invites do not: the admin app shows the invit
 
 ## Resource limits
 
-Sandboxes have fixed CPU, memory and process limits. On top of that Syntaxis watches each one: a sandbox that stays near its CPU limit for about two minutes is slowed down, after five paused, and a second overload stops it, while short bursts such as a build are fine. CPU time actually used is counted per user against a daily allowance (`SYNTAXIS_CPU_MINUTES_DAILY`). The **Resources** tab shows the numbers. Each workspace has a size limit (5 GiB); over it, new messages are refused until the user frees space in the terminal tab.
+Sandboxes have fixed CPU, memory and process limits. On top of that Syntaxis watches each one: a sandbox that stays near its CPU limit for about two minutes is slowed down, after five paused, and a second overload stops it, while short bursts such as a build are fine. CPU time actually used is counted per user against a daily allowance (`SYNTAXIS_CPU_MINUTES_DAILY`). The **Resources** tab shows the numbers. Each session's workspace has a size limit (5 GiB); over it, new messages are refused until the user frees space in the terminal tab. All of a user's sessions together may hold 20 GiB; over that, delete sessions that are no longer needed.
 
 ## Linux distributions
 

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/url"
 	"path"
+	"regexp"
 	"strings"
 	"time"
 
@@ -639,6 +640,47 @@ func (x *Executor) edit(ctx context.Context, p string, edits []Edit) Output {
 	return Output{Text: msg}
 }
 
+var branchName = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_./#@=,-]*$`)
+
+// validBranch accepts a plain branch name. What git would read as something more is refused: "+name"
+// forces a push, ":name" and "a:b" name another branch, "refs/..." and "HEAD" are other spellings of a
+// branch the approval policy would not recognise.
+func validBranch(b string) bool {
+	return branchName.MatchString(b) && len(b) <= 200 && b != "HEAD" && !strings.HasPrefix(b, "refs/") && !strings.HasPrefix(b, "heads/") && !strings.HasPrefix(b, "origin/") &&
+		!strings.Contains(b, "..") && !strings.Contains(b, "//") && !strings.Contains(b, "/.") && !strings.Contains(b, "@{") &&
+		!strings.HasSuffix(b, "/") && !strings.HasSuffix(b, ".") && !strings.HasSuffix(b, ".lock")
+}
+
+// currentBranch is the branch checked out now, or "" when there is none.
+func (x *Executor) currentBranch(ctx context.Context) string {
+	r, err := x.Exec(ctx, sandbox.ExecSpec{Cmd: []string{"git", "rev-parse", "--abbrev-ref", "HEAD"}, Timeout: 2 * time.Minute})
+	if b := strings.TrimSpace(r.Stdout); err == nil && r.ExitCode == 0 && validBranch(b) {
+		return b
+	}
+	return ""
+}
+
+// NameBranch fills in the branch of a git push that does not name one, so that what is classified,
+// shown to the user and run is the same push.
+func (x *Executor) NameBranch(ctx context.Context, name string, raw json.RawMessage) json.RawMessage {
+	if name != ToolGit {
+		return raw
+	}
+	var a struct{ Action, Branch string }
+	if json.Unmarshal(raw, &a) != nil || a.Action != "push" || a.Branch != "" && a.Branch != "HEAD" {
+		return raw
+	}
+	br := x.currentBranch(ctx)
+	if br == "" {
+		return raw
+	}
+	out, err := json.Marshal(map[string]string{"action": "push", "branch": br})
+	if err != nil {
+		return raw
+	}
+	return out
+}
+
 var allowedGit = map[string]bool{"status": true, "diff": true, "log": true, "add": true, "commit": true, "branch": true, "checkout": true, "push": true, "pr": true}
 
 func (x *Executor) git(ctx context.Context, raw json.RawMessage) Output {
@@ -649,8 +691,8 @@ func (x *Executor) git(ctx context.Context, raw json.RawMessage) Output {
 	if err := json.Unmarshal(raw, &a); err != nil || !allowedGit[a.Action] {
 		return errOut("git needs a valid action")
 	}
-	if strings.HasPrefix(a.Branch, "-") || strings.ContainsAny(a.Branch, " \t\n;|&$`") {
-		return errOut("invalid branch name")
+	if a.Branch != "" && a.Branch != "HEAD" && !validBranch(a.Branch) {
+		return errOut("invalid branch name: give the plain name of a branch, such as fix-login")
 	}
 	for _, p := range a.Paths {
 		if strings.HasPrefix(p, "-") {
@@ -735,12 +777,10 @@ func (x *Executor) git(ctx context.Context, raw json.RawMessage) Output {
 		return x.finish(r, err)
 	case "push":
 		br := a.Branch
-		if br == "" {
-			cur, err := g("rev-parse", "--abbrev-ref", "HEAD")
-			if err != nil || cur.ExitCode != 0 {
+		if br == "" || br == "HEAD" {
+			if br = x.currentBranch(ctx); br == "" {
 				return errOut("cannot determine current branch")
 			}
-			br = strings.TrimSpace(cur.Stdout)
 		}
 		// what would be pushed: commits not yet on the remote
 		d, err := g("log", "-p", "--no-color", "origin/"+br+"..HEAD")
@@ -753,7 +793,9 @@ func (x *Executor) git(ctx context.Context, raw json.RawMessage) Output {
 		if blocked := x.gate(ctx, "push", d.Stdout); blocked != nil {
 			return *blocked
 		}
-		r, err := g("push", "-u", "origin", br)
+		// both sides are spelled out, so the name can only ever mean that one branch
+		ref := "refs/heads/" + br
+		r, err := g("push", "-u", "origin", ref+":"+ref)
 		return x.finish(r, err)
 	case "pr":
 		if a.Title == "" {

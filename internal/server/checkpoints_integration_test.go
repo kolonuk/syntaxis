@@ -60,7 +60,7 @@ func TestIntegrationCheckpointsRestoreFilesAndConversation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.app.markCheckpoint(ctx, uid, id, cp1.Seq, cp1.Label)
+	e.app.markCheckpoint(ctx, sess, cp1.Seq, cp1.Label)
 
 	// version 2, further into the conversation
 	run("echo two > /workspace/a.txt && echo extra > /workspace/b.txt")

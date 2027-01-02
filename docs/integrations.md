@@ -2,9 +2,10 @@
 
 ## Secrets and connections
 
-The pages are grouped in the left menu of **Settings**: Account (Profile, Password, Two-factor, Usage), Services and keys (Connections, Secrets, API tokens), Agent (Tools, Notes, Commands, Hooks) and Sharing. Each user keeps their own credentials, encrypted. Nobody else can see or use them, admins included. They are placed in the environment of that user's own commands only and are never sent to the model. A change applies to the next command.
+The pages are grouped in the left menu of **Settings**: Account (Profile, Password, Two-factor, Usage), Services and keys (Connections, Secrets, API tokens), Agent (Tools, Notes, Commands, Hooks) and Sharing. Each user keeps their own credentials, encrypted. Nobody else can see or use them, admins included. They are placed in the environment of commands in the sessions you choose, and are never sent to the model. A change applies to the next command.
 
-- **Settings → Secrets**: any token you want available as an environment variable.
+- **Settings → Secrets**: any token you want available as an environment variable. Choose which sessions get it: those on repositories you pick, or every session. Until you choose, none does.
+- **Which sessions get a connection**: a git service is given to sessions on its own repositories; a cloud service to those on repositories you pick. Either can be set to every session. Why this matters is in [what one session can reach](security.md#what-one-session-can-reach).
 - **Settings → Connections**: guided setup for GitHub, GitLab (including self-hosted), Gitea/Forgejo, Cloudflare (a token made under an account needs its Account ID too), AWS, Azure, Google Cloud and IFTTT. **Set up** opens a service's fields (**Hide settings** closes them) and **Test the connection and save** checks them and shows the result in the card. A field left empty uses the default shown in it, for example the GitLab address. Each is checked when saved and has a short guide to creating a least-privilege, short-lived credential. `git`, `gh`, `aws`, `az`, `gcloud` and `wrangler` then work in the sandbox. For anything else, add its token as a secret.
 
 Use accounts and projects that belong to you, with a budget alert. The model sees command output, so anything a command prints can reach it. Redaction is best effort.

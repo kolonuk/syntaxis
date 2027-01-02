@@ -12,11 +12,12 @@ It is not built for hostile users or the open internet. [gVisor](https://gvisor.
 
 ## What is enforced
 
-- **Sandboxes:** one gVisor container per session. Non-root, all capabilities dropped, read-only root, limits on memory, CPU and processes, only the owner's workspace mounted, no Docker socket. There is no fallback to plain `runc`. An administrator can grant one session the [Docker grade](#sandbox-grades), which is an ordinary container with the same hardening; it is off unless the deployment turns it on.
+- **Sandboxes:** one gVisor container per session. Non-root, all capabilities dropped, read-only root, limits on memory, CPU and processes, only that session's [workspace](#what-one-session-can-reach) mounted, no Docker socket. There is no fallback to plain `runc`. An administrator can grant one session the [Docker grade](#sandbox-grades), which is an ordinary container with the same hardening; it is off unless the deployment turns it on.
 - **People are kept apart:** admin and chat are separate apps with separate accounts. Nobody can register themselves. A user cannot see another user's sessions, secrets, connections or automations.
-- **Sign-in:** argon2id passwords, optional two-factor authentication (mandatory for admins), lockout, revocable sessions, CSRF protection.
-- **Secrets and connections:** encrypted at rest (AES-256-GCM), never shown again, never sent to the model, removed from output. They are read fresh for every command.
-- **Approvals:** risky commands (destructive git, deploys, cloud changes, `sudo` and so on) wait for the user. This is code, not a prompt, and nothing the model reads can change it. Commands aimed at your local network are blocked outright.
+- **Sessions are kept apart:** each has its own files and is given only the credentials chosen for it. See [what one session can reach](#what-one-session-can-reach).
+- **Sign-in:** argon2id passwords, optional two-factor authentication (mandatory for admins), lockout (5 failures for an account or an address, counted before the password or code is checked, so guesses sent at once do not get past it), revocable sessions, CSRF protection. Only the newest invite, setup or reset link of an account works, once.
+- **Secrets and connections:** encrypted at rest (AES-256-GCM), never shown again, never sent to the model, removed from output. They are read fresh for every command, and a session gets only those its owner chose for it. The secret in the address of a webhook or a shared link is left out of Syntaxis's log; your reverse proxy's own log may still hold it.
+- **Approvals:** risky commands (destructive git, deploys, cloud changes, `sudo` and so on) wait for the user. This is code, not a prompt, and nothing the model reads can change it. It reads the command line, including options, wrappers and nested shells, so it catches mistakes and careless commands. It is not a boundary: a script the agent wrote can do the same things without naming them. What limits that is the sandbox, the network rules and which credentials the session has. Commands aimed at your local network are blocked outright.
 - **Admins can read everything users have set up.** The machine is the admin's: they can read every session's messages and see and change each user's notes, commands, hooks, connections, MCP choices, automations and API tokens, and every such read or change is in the audit log. The one thing nobody sees is a stored credential's value: it is encrypted with the master key and shown nowhere, to admins either.
 - **Audit log:** tamper-evident; see [the audit log](#audit-log).
 - **Admin accounts** are kept in the admin app (see [admin accounts](#admin-accounts)).
@@ -60,7 +61,7 @@ Limits: an allowed site that proxies traffic, or DNS over HTTPS, gets around dom
 
 ## The Docker socket
 
-The Syntaxis container never touches the Docker socket. A small proxy (`syntaxis docker-proxy`) does, and it refuses everything except creating, running and removing hardened gVisor sandboxes on the sandbox network. A compromised Syntaxis server could therefore run more sandboxes within the same limits, but not get a privileged container or the host filesystem.
+The Syntaxis container never touches the Docker socket. A small proxy (`syntaxis docker-proxy`) does, and it refuses everything except creating, running and removing hardened gVisor sandboxes on the sandbox network. A compromised Syntaxis server could therefore run more sandboxes within the same limits, but not get a privileged container or the host filesystem. The proxy makes each request again from the fields it has checked and refuses any other setting. The one file it lets the server write, the sandboxes' resolver configuration, must be a plain file of `nameserver` lines.
 
 The proxy is also where the [Docker grade](#sandbox-grades) is allowed or not. With `SYNTAXIS_PROXY_ALLOW_DOCKER_GRADE` unset it refuses every container that is not gVisor, whatever the Syntaxis server asks for. With it set it also accepts hardened runc containers labelled as the Docker grade, and with `SYNTAXIS_PROXY_ALLOW_KVM` the one device `/dev/kvm` and the one group that owns it. Privileged containers, other devices, extra capabilities, host mounts and host namespaces stay refused.
 
@@ -92,7 +93,26 @@ The request shows the user, the session, the repository, the reason and what is 
 - Switching off "Let users ask…" removes every grant at once; switching off "/dev/kvm" removes the grants that had it. "Remove all extra access" does the same without changing the switches. The kill switch stops sandboxes of every grade.
 - The audit log records each request, withdrawal, grant, refusal, removal, setting change and each time a sandbox is started on a higher grade.
 
-The network rules, DNS rules and blocked ranges are the same for every grade. A Docker-grade sandbox shares the user's workspace volume with that user's gVisor sessions, so a file it writes there is seen by them.
+The network rules, DNS rules and blocked ranges are the same for every grade. A Docker-grade sandbox mounts its own session's workspace only. A branch of that session shares the workspace, and so do sessions made before version 0.3.0 (see [what one session can reach](#what-one-session-can-reach)).
+
+## What one session can reach
+
+Code in a repository runs with everything its session has: a build script, a test or a package it installs can read the session's files and environment. So each session has as little as possible.
+
+**Files.** Each session has its own workspace, a Docker volume no other session mounts. A session made with **Branch from here** shares its parent's. Deleting a session deletes its workspace, unless a branch still uses it.
+
+**Credentials.** Under **Settings → Secrets** and **Settings → Connections** you choose which sessions are given each one:
+
+| Credential | Choices |
+| --- | --- |
+| A secret, or a cloud connection (AWS, Cloudflare and so on) | Sessions on repositories you choose, or every session. A new one starts with none. |
+| A git connection (GitHub, GitLab, Gitea) | Sessions on that service's repositories, which need it to clone and push, or every session. |
+
+A session says in its first run which credentials it was not given. An MCP server gets the credentials you supplied for it whatever you choose here; it runs in a container of its own.
+
+A session on a GitHub repository is given your GitHub token, and the token works for everything it was made for. Use a token limited to the repositories you need.
+
+**From before version 0.3.0.** Sessions made earlier keep the one workspace they shared, and credentials stored earlier are still given to every session, so nothing stops working. Settings marks those "Every session". Limit them, and start new sessions for work that should be kept apart.
 
 ## The terminal
 
@@ -111,10 +131,11 @@ Text the model reads can try to steer it ([prompt injection](https://en.wikipedi
 
 ## Keys, privacy and supply chain
 
-- Back up the master key separately; without it stored secrets and 2FA cannot be recovered. At start-up Syntaxis checks the key against a small sealed value stored in the database (created on the first start, or from an existing secret when upgrading). A key that does not match is reported by `syntaxis doctor`, the Health page and the log; Syntaxis still starts, so you can read the finding, but it refuses to store any secret, so the data is never overwritten or sealed twice. Put the original key back and restart.
+- Back up the master key separately; without it stored secrets and 2FA cannot be recovered. At start-up Syntaxis checks the key against a small sealed value stored in the database (created on the first start, or from an existing secret when upgrading). A key that does not match is reported by `syntaxis doctor`, the Health page and the log; Syntaxis still starts, so you can read the finding, but it refuses to store any secret, so the data is never overwritten or sealed twice. Put the original key back and restart. To change the key, see [change the master key](backup-restore.md#change-the-master-key).
 - Base images are pinned and kept current by Dependabot; releases carry an SBOM and a `SHA256SUMS` file; CI runs `govulncheck` and `npm audit`.
 - Keep Docker Engine itself up to date.
 
 ## Known gaps
 
+- All of a user's workspaces together may hold four times the limit for one; past that, new messages are refused until sessions are deleted. Sizes are those last measured, so the total can be passed by what is running at the time.
 - The workspace size limit is enforced by measuring, not by the filesystem: every minute normally, every 10 seconds above half the limit and every 3 seconds above 90%. A sandbox is slowed when it writes 100 MB/s for a while and stopped at 125% of the limit, so a fast writer can overshoot for a few seconds. Hard limits need a filesystem quota or a fixed-size volume, which Syntaxis does not use; see [architecture](architecture.md#why-sandboxes-are-containers-with-gvisor-and-how-big-a-workspace-can-get).

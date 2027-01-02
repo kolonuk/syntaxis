@@ -11,6 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/kolonuk/syntaxis/internal/store"
+	"github.com/kolonuk/syntaxis/internal/vault"
 )
 
 // A share is a disposable, read-only link to one session, for a number of hours the owner chooses.
@@ -24,7 +25,7 @@ const (
 	maxActiveSharesUser = 50
 )
 
-func shareAAD(id string) string { return "share:" + id }
+func shareAAD(id string) string { return vault.AADShare(id) }
 
 func (a *App) shareURL(token string) string {
 	return strings.TrimRight(a.Cfg.BaseURL, "/") + "/s/" + token

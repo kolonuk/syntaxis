@@ -474,15 +474,39 @@ func (s *SQLite) CountRecoveryCodes(ctx context.Context, kind string, id int64) 
 
 // ---- tokens ----
 
-// PutToken stores a hashed single-use token.
+// PutToken stores a hashed single-use token. Any earlier link of the same account stops working: only
+// the newest one is ever valid.
 func (s *SQLite) PutToken(ctx context.Context, t Token) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO tokens (hash,kind,user_id,expires_at) VALUES (?,?,?,?)`, t.Hash, t.Kind, t.UserID, ts(t.ExpiresAt))
-	return mapErr(err)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := voidTokens(ctx, tx, t.Kind, t.UserID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO tokens (hash,kind,user_id,expires_at,used_at) VALUES (?,?,?,?,?)`, t.Hash, t.Kind, t.UserID, ts(t.ExpiresAt), ts(t.UsedAt)); err != nil {
+		return mapErr(err)
+	}
+	return tx.Commit()
 }
 
-// ConsumeToken atomically marks a valid token used and returns it.
+// voidTokens marks every unused link of an account as used. Admins and users have separate ids, and
+// only admins have setup links, so that kind is a family of its own.
+func voidTokens(ctx context.Context, tx *sql.Tx, kind string, userID int64) error {
+	_, err := tx.ExecContext(ctx, `UPDATE tokens SET used_at=? WHERE user_id=? AND used_at=0 AND (kind='admin_setup')=(?='admin_setup')`, time.Now().Unix(), userID, kind)
+	return err
+}
+
+// ConsumeToken marks a token used and returns it; expired or used tokens fail. Every other link of the
+// account is used up with it.
 func (s *SQLite) ConsumeToken(ctx context.Context, hash, kind string, now time.Time) (*Token, error) {
-	res, err := s.db.ExecContext(ctx, `UPDATE tokens SET used_at=? WHERE hash=? AND kind=? AND used_at=0 AND expires_at>?`, now.Unix(), hash, kind, now.Unix())
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := tx.ExecContext(ctx, `UPDATE tokens SET used_at=? WHERE hash=? AND kind=? AND used_at=0 AND expires_at>?`, now.Unix(), hash, kind, now.Unix())
 	if err != nil {
 		return nil, err
 	}
@@ -491,11 +515,14 @@ func (s *SQLite) ConsumeToken(ctx context.Context, hash, kind string, now time.T
 	}
 	var t Token
 	var exp, used int64
-	if err := s.db.QueryRowContext(ctx, `SELECT hash,kind,user_id,expires_at,used_at FROM tokens WHERE hash=?`, hash).Scan(&t.Hash, &t.Kind, &t.UserID, &exp, &used); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT hash,kind,user_id,expires_at,used_at FROM tokens WHERE hash=?`, hash).Scan(&t.Hash, &t.Kind, &t.UserID, &exp, &used); err != nil {
 		return nil, mapErr(err)
 	}
+	if err := voidTokens(ctx, tx, kind, t.UserID); err != nil {
+		return nil, err
+	}
 	t.ExpiresAt, t.UsedAt = fromTS(exp), fromTS(used)
-	return &t, nil
+	return &t, tx.Commit()
 }
 
 // PeekToken returns a still-valid token without consuming it.
@@ -575,11 +602,45 @@ func (s *SQLite) GetAttempt(ctx context.Context, key string) (*Attempt, error) {
 	return &a, nil
 }
 
-// PutAttempt upserts a failure record.
-func (s *SQLite) PutAttempt(ctx context.Context, a Attempt) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO login_attempts (key,failures,window_start,locked_until) VALUES (?,?,?,?)
-ON CONFLICT(key) DO UPDATE SET failures=excluded.failures,window_start=excluded.window_start,locked_until=excluded.locked_until`,
-		a.Key, a.Failures, ts(a.WindowStart), ts(a.LockedUntil))
+// ReserveAttempt counts an attempt for each key in one transaction, before the password or code is
+// checked. Counting first is what makes the limit hold when many guesses arrive at the same moment:
+// each one takes a place, and there are only rule.Max places.
+func (s *SQLite) ReserveAttempt(ctx context.Context, rule AttemptRule, now time.Time, keys ...string) (bool, []string, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var locked []string
+	for _, key := range keys {
+		var failures int
+		var start, until int64
+		err := tx.QueryRowContext(ctx, `SELECT failures,window_start,locked_until FROM login_attempts WHERE key=?`, key).Scan(&failures, &start, &until)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return false, nil, err
+		}
+		if until > now.Unix() {
+			return false, nil, nil
+		}
+		if until != 0 || now.Unix()-start > int64(rule.Window/time.Second) { // the lock or the window is over
+			failures, start, until = 0, now.Unix(), 0
+		}
+		failures++
+		if failures >= rule.Max {
+			until = now.Add(rule.Lockout).Unix()
+			locked = append(locked, key)
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO login_attempts (key,failures,window_start,locked_until) VALUES (?,?,?,?)
+ON CONFLICT(key) DO UPDATE SET failures=excluded.failures,window_start=excluded.window_start,locked_until=excluded.locked_until`, key, failures, start, until); err != nil {
+			return false, nil, err
+		}
+	}
+	return true, locked, tx.Commit()
+}
+
+// ReleaseAttempt takes back one counted attempt, and the lock if it was the one that caused it.
+func (s *SQLite) ReleaseAttempt(ctx context.Context, rule AttemptRule, key string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE login_attempts SET locked_until=CASE WHEN failures-1 < ? THEN 0 ELSE locked_until END, failures=MAX(failures-1,0) WHERE key=?`, rule.Max, key)
 	return err
 }
 
@@ -870,8 +931,8 @@ func (s *SQLite) GetModel(ctx context.Context, id int64) (*Model, error) {
 
 // CreateChatSession inserts a session.
 func (s *SQLite) CreateChatSession(ctx context.Context, c ChatSession) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO chat_sessions (id,user_id,title,provider_id,model,autonomy,state,sandbox_id,created_at,updated_at,repo_kind,repo_name,repo_url,repo_branch,repo_base,plan_mode,plan_state,plan_text,batch_id,image,env_note,grade,grade_kvm) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		c.ID, c.UserID, c.Title, c.ProviderID, c.Model, c.Autonomy, c.State, c.SandboxID, ts(c.CreatedAt), ts(c.UpdatedAt), c.RepoKind, c.RepoName, c.RepoURL, c.RepoBranch, c.RepoBase, b2i(c.PlanMode), c.PlanState, c.PlanText, c.BatchID, c.Image, c.EnvNote, gradeOrDefault(c.Grade), b2i(c.GradeKVM))
+	_, err := s.db.ExecContext(ctx, `INSERT INTO chat_sessions (id,user_id,title,provider_id,model,autonomy,state,sandbox_id,created_at,updated_at,repo_kind,repo_name,repo_url,repo_branch,repo_base,plan_mode,plan_state,plan_text,batch_id,image,env_note,grade,grade_kvm,workspace) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		c.ID, c.UserID, c.Title, c.ProviderID, c.Model, c.Autonomy, c.State, c.SandboxID, ts(c.CreatedAt), ts(c.UpdatedAt), c.RepoKind, c.RepoName, c.RepoURL, c.RepoBranch, c.RepoBase, b2i(c.PlanMode), c.PlanState, c.PlanText, c.BatchID, c.Image, c.EnvNote, gradeOrDefault(c.Grade), b2i(c.GradeKVM), c.Workspace)
 	return mapErr(err)
 }
 
@@ -883,13 +944,13 @@ func gradeOrDefault(g string) string {
 	return g
 }
 
-const sessCols = `id,user_id,title,provider_id,model,autonomy,state,sandbox_id,created_at,updated_at,tokens_in,tokens_out,repo_kind,repo_name,repo_url,repo_branch,repo_base,plan_mode,plan_state,plan_text,batch_id,image,env_note,grade,grade_kvm`
+const sessCols = `id,user_id,title,provider_id,model,autonomy,state,sandbox_id,created_at,updated_at,tokens_in,tokens_out,repo_kind,repo_name,repo_url,repo_branch,repo_base,plan_mode,plan_state,plan_text,batch_id,image,env_note,grade,grade_kvm,workspace`
 
 func scanSession(row interface{ Scan(...any) error }) (*ChatSession, error) {
 	var c ChatSession
 	var cr, up int64
 	var pm, kvm int
-	if err := row.Scan(&c.ID, &c.UserID, &c.Title, &c.ProviderID, &c.Model, &c.Autonomy, &c.State, &c.SandboxID, &cr, &up, &c.TokensIn, &c.TokensOut, &c.RepoKind, &c.RepoName, &c.RepoURL, &c.RepoBranch, &c.RepoBase, &pm, &c.PlanState, &c.PlanText, &c.BatchID, &c.Image, &c.EnvNote, &c.Grade, &kvm); err != nil {
+	if err := row.Scan(&c.ID, &c.UserID, &c.Title, &c.ProviderID, &c.Model, &c.Autonomy, &c.State, &c.SandboxID, &cr, &up, &c.TokensIn, &c.TokensOut, &c.RepoKind, &c.RepoName, &c.RepoURL, &c.RepoBranch, &c.RepoBase, &pm, &c.PlanState, &c.PlanText, &c.BatchID, &c.Image, &c.EnvNote, &c.Grade, &kvm, &c.Workspace); err != nil {
 		return nil, mapErr(err)
 	}
 	c.CreatedAt, c.UpdatedAt = fromTS(cr), fromTS(up)
@@ -1117,10 +1178,18 @@ func (s *SQLite) ResetUsage(ctx context.Context, userID int64, day string) error
 
 // ---- secrets ----
 
+// sessionsOrNone is what a new credential without a choice gets: no session.
+func sessionsOrNone(v string) string {
+	if v == "" {
+		return "[]"
+	}
+	return v
+}
+
 // PutSecret upserts an encrypted secret.
 func (s *SQLite) PutSecret(ctx context.Context, sc Secret) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO secrets (scope,owner_id,name,ciphertext,created_at) VALUES (?,?,?,?,?)
-ON CONFLICT(scope,owner_id,name) DO UPDATE SET ciphertext=excluded.ciphertext`, sc.Scope, sc.OwnerID, sc.Name, sc.Ciphertext, ts(sc.CreatedAt))
+	_, err := s.db.ExecContext(ctx, `INSERT INTO secrets (scope,owner_id,name,ciphertext,created_at,sessions) VALUES (?,?,?,?,?,?)
+ON CONFLICT(scope,owner_id,name) DO UPDATE SET ciphertext=excluded.ciphertext`, sc.Scope, sc.OwnerID, sc.Name, sc.Ciphertext, ts(sc.CreatedAt), sessionsOrNone(sc.Sessions))
 	return err
 }
 
@@ -1128,8 +1197,8 @@ ON CONFLICT(scope,owner_id,name) DO UPDATE SET ciphertext=excluded.ciphertext`, 
 func (s *SQLite) GetSecret(ctx context.Context, scope string, ownerID int64, name string) (*Secret, error) {
 	var sc Secret
 	var c int64
-	err := s.db.QueryRowContext(ctx, `SELECT id,scope,owner_id,name,ciphertext,created_at FROM secrets WHERE scope=? AND owner_id=? AND name=?`, scope, ownerID, name).
-		Scan(&sc.ID, &sc.Scope, &sc.OwnerID, &sc.Name, &sc.Ciphertext, &c)
+	err := s.db.QueryRowContext(ctx, `SELECT id,scope,owner_id,name,ciphertext,created_at,sessions FROM secrets WHERE scope=? AND owner_id=? AND name=?`, scope, ownerID, name).
+		Scan(&sc.ID, &sc.Scope, &sc.OwnerID, &sc.Name, &sc.Ciphertext, &c, &sc.Sessions)
 	if err != nil {
 		return nil, mapErr(err)
 	}
@@ -1139,7 +1208,7 @@ func (s *SQLite) GetSecret(ctx context.Context, scope string, ownerID int64, nam
 
 // ListSecrets lists secrets for an owner.
 func (s *SQLite) ListSecrets(ctx context.Context, scope string, ownerID int64) ([]Secret, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id,scope,owner_id,name,ciphertext,created_at FROM secrets WHERE scope=? AND owner_id=? ORDER BY name`, scope, ownerID)
+	rows, err := s.db.QueryContext(ctx, `SELECT id,scope,owner_id,name,ciphertext,created_at,sessions FROM secrets WHERE scope=? AND owner_id=? ORDER BY name`, scope, ownerID)
 	if err != nil {
 		return nil, err
 	}
@@ -1148,7 +1217,7 @@ func (s *SQLite) ListSecrets(ctx context.Context, scope string, ownerID int64) (
 	for rows.Next() {
 		var sc Secret
 		var c int64
-		if err := rows.Scan(&sc.ID, &sc.Scope, &sc.OwnerID, &sc.Name, &sc.Ciphertext, &c); err != nil {
+		if err := rows.Scan(&sc.ID, &sc.Scope, &sc.OwnerID, &sc.Name, &sc.Ciphertext, &c, &sc.Sessions); err != nil {
 			return nil, err
 		}
 		sc.CreatedAt = fromTS(c)
@@ -1394,7 +1463,7 @@ func (s *SQLite) DeletePolicy(ctx context.Context, id int64) error {
 
 // ListConnections returns a user's connections.
 func (s *SQLite) ListConnections(ctx context.Context, userID int64) ([]Connection, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT kind,account,detail,settings,checked_at FROM connections WHERE user_id=? ORDER BY kind`, userID)
+	rows, err := s.db.QueryContext(ctx, `SELECT kind,account,detail,settings,checked_at,sessions FROM connections WHERE user_id=? ORDER BY kind`, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -1404,7 +1473,7 @@ func (s *SQLite) ListConnections(ctx context.Context, userID int64) ([]Connectio
 		c := Connection{UserID: userID}
 		var settings string
 		var checked int64
-		if err := rows.Scan(&c.Kind, &c.Account, &c.Detail, &settings, &checked); err != nil {
+		if err := rows.Scan(&c.Kind, &c.Account, &c.Detail, &settings, &checked, &c.Sessions); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(settings), &c.Settings); err != nil {
@@ -1422,9 +1491,9 @@ func (s *SQLite) PutConnection(ctx context.Context, c Connection) error {
 	if c.Settings == nil {
 		settings = []byte("{}")
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO connections (user_id,kind,account,detail,settings,checked_at) VALUES (?,?,?,?,?,?)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO connections (user_id,kind,account,detail,settings,checked_at,sessions) VALUES (?,?,?,?,?,?,?)
 ON CONFLICT(user_id,kind) DO UPDATE SET account=excluded.account,detail=excluded.detail,settings=excluded.settings,checked_at=excluded.checked_at`,
-		c.UserID, c.Kind, c.Account, c.Detail, string(settings), ts(c.CheckedAt))
+		c.UserID, c.Kind, c.Account, c.Detail, string(settings), ts(c.CheckedAt), sessionsOrNone(c.Sessions))
 	return err
 }
 
@@ -1628,18 +1697,18 @@ func (s *SQLite) CountActiveShares(ctx context.Context, userID int64, now time.T
 
 // PutCheckpointMark records where in a conversation a checkpoint was taken.
 func (s *SQLite) PutCheckpointMark(ctx context.Context, m CheckpointMark) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO checkpoint_marks (user_id,seq,session_id,message_id,label,created_at) VALUES (?,?,?,?,?,?)
-ON CONFLICT(user_id,seq) DO UPDATE SET session_id=excluded.session_id,message_id=excluded.message_id,label=excluded.label,created_at=excluded.created_at`,
-		m.UserID, m.Seq, m.SessionID, m.MessageID, m.Label, ts(m.CreatedAt))
+	_, err := s.db.ExecContext(ctx, `INSERT INTO checkpoint_marks (user_id,workspace,seq,session_id,message_id,label,created_at) VALUES (?,?,?,?,?,?,?)
+ON CONFLICT(user_id,workspace,seq) DO UPDATE SET session_id=excluded.session_id,message_id=excluded.message_id,label=excluded.label,created_at=excluded.created_at`,
+		m.UserID, m.Workspace, m.Seq, m.SessionID, m.MessageID, m.Label, ts(m.CreatedAt))
 	return err
 }
 
 // GetCheckpointMark fetches one mark.
-func (s *SQLite) GetCheckpointMark(ctx context.Context, userID int64, seq int) (*CheckpointMark, error) {
+func (s *SQLite) GetCheckpointMark(ctx context.Context, userID int64, workspace string, seq int) (*CheckpointMark, error) {
 	var m CheckpointMark
 	var at int64
-	err := s.db.QueryRowContext(ctx, `SELECT user_id,seq,session_id,message_id,label,created_at FROM checkpoint_marks WHERE user_id=? AND seq=?`, userID, seq).
-		Scan(&m.UserID, &m.Seq, &m.SessionID, &m.MessageID, &m.Label, &at)
+	err := s.db.QueryRowContext(ctx, `SELECT user_id,workspace,seq,session_id,message_id,label,created_at FROM checkpoint_marks WHERE user_id=? AND workspace=? AND seq=?`, userID, workspace, seq).
+		Scan(&m.UserID, &m.Workspace, &m.Seq, &m.SessionID, &m.MessageID, &m.Label, &at)
 	if err != nil {
 		return nil, mapErr(err)
 	}
@@ -1648,8 +1717,8 @@ func (s *SQLite) GetCheckpointMark(ctx context.Context, userID int64, seq int) (
 }
 
 // ListCheckpointMarks returns a user's marks.
-func (s *SQLite) ListCheckpointMarks(ctx context.Context, userID int64) ([]CheckpointMark, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT user_id,seq,session_id,message_id,label,created_at FROM checkpoint_marks WHERE user_id=? ORDER BY seq`, userID)
+func (s *SQLite) ListCheckpointMarks(ctx context.Context, userID int64, workspace string) ([]CheckpointMark, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT user_id,workspace,seq,session_id,message_id,label,created_at FROM checkpoint_marks WHERE user_id=? AND workspace=? ORDER BY seq`, userID, workspace)
 	if err != nil {
 		return nil, err
 	}
@@ -1658,7 +1727,7 @@ func (s *SQLite) ListCheckpointMarks(ctx context.Context, userID int64) ([]Check
 	for rows.Next() {
 		var m CheckpointMark
 		var at int64
-		if err := rows.Scan(&m.UserID, &m.Seq, &m.SessionID, &m.MessageID, &m.Label, &at); err != nil {
+		if err := rows.Scan(&m.UserID, &m.Workspace, &m.Seq, &m.SessionID, &m.MessageID, &m.Label, &at); err != nil {
 			return nil, err
 		}
 		m.CreatedAt = fromTS(at)

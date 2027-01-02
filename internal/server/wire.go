@@ -178,6 +178,12 @@ func (a *App) runSession(ctx context.Context, run *Run, s *store.ChatSession, u 
 		}
 		return r.String(txt)
 	}
+	// say once, at the start of a session, which credentials it does not have
+	if ms, err := a.Store.ListMessages(bg, s.ID, true); err == nil && len(ms) == 0 {
+		if _, _, withheld, err := a.sessionEnv(bg, u.ID, s); err == nil && len(withheld) > 0 {
+			run.Emit(agent.Event{Kind: agent.EvNotice, Data: map[string]any{"message": "Not given to this session: " + strings.Join(withheld, ", ") + ". Choose which sessions get a credential in Settings, Connections and Secrets."}})
+		}
+	}
 	// A session started from a repository works inside a clone of it, as the user's own git identity.
 	repoDir := ""
 	var gitEnv []string
@@ -187,7 +193,7 @@ func (a *App) runSession(ctx context.Context, run *Run, s *store.ChatSession, u 
 	}
 	var devEnv map[string]string // non-secret variables from the repository's devcontainer.json
 	exec := func(c context.Context, e sandbox.ExecSpec) (sandbox.ExecResult, error) {
-		if env, r, err := a.Secrets.Snapshot(bg, u.ID); err == nil {
+		if env, r, _, err := a.sessionEnv(bg, u.ID, s); err == nil {
 			redMu.Lock()
 			red = r
 			redMu.Unlock()
@@ -238,6 +244,7 @@ func (a *App) runSession(ctx context.Context, run *Run, s *store.ChatSession, u 
 	fs := execFS{exec: exec}
 	loaded, _ := rules.Load(ctx, fs, firstNonEmpty(repoDir, sandbox.WorkspacePath), rules.Options{ForeignEnabled: a.settingBool(bg, "foreign_instructions", true), RepoSkills: a.settingBool(bg, "repo_skills", true)})
 	policy, _ := agent.NewApprovalPolicy()
+	policy.Protect(s.RepoBase)
 
 	mode := scanner.Mode(a.setting(bg, SettingScanMode, a.Cfg.SecretScanMode))
 	override := a.settingBool(bg, SettingUserOverride, a.Cfg.AllowUserOverride)
@@ -312,8 +319,8 @@ func (a *App) runSession(ctx context.Context, run *Run, s *store.ChatSession, u 
 	}
 	first := true
 	chat := func(c context.Context, req provider.ChatRequest, onDelta func(string)) (*provider.ChatResult, error) {
-		if full, used, limit := a.workspaceFull(c, u.ID, s.ID); full {
-			return nil, errors.New(workspaceFullMessage(used, limit))
+		if why := a.workspaceFull(c, s); why != "" {
+			return nil, errors.New(why)
 		}
 		done, err := a.Quota.BeginModelCall(c, u, int64(agent.TotalTokens(req.Messages)))
 		if err != nil {
@@ -420,7 +427,7 @@ func (a *App) runSession(ctx context.Context, run *Run, s *store.ChatSession, u 
 			Checkpoint: func(c context.Context, label string) error {
 				snap, err := cp.Snapshot(c, label)
 				if err == nil {
-					a.markCheckpoint(bg, u.ID, s.ID, snap.Seq, label)
+					a.markCheckpoint(bg, s, snap.Seq, label)
 				}
 				return err
 			},

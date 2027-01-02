@@ -38,6 +38,7 @@ type Resources struct {
 type track struct {
 	user      int64
 	id        string
+	volume    string // the workspace volume it mounts
 	lastNanos uint64
 	lastAt    time.Time
 	samples   []float64
@@ -74,6 +75,8 @@ type Monitor struct {
 	// DiskBytes measures a sandbox's workspace (nil = not checked). It runs at most every DiskEvery.
 	DiskBytes func(ctx context.Context, containerID string) (int64, error)
 	DiskEvery time.Duration // default 60s
+	// OnDisk is told each measured size.
+	OnDisk func(session string, bytes int64)
 
 	mu     sync.Mutex
 	tracks map[string]*track
@@ -139,6 +142,15 @@ func (m *Monitor) Tick(ctx context.Context, now time.Time) {
 			continue
 		}
 		m.observe(ctx, session, user, c.ID, st, now)
+		volume := c.Labels[LabelWorkspace]
+		if volume == "" { // made before sessions had a workspace of their own
+			volume = WorkspaceVolume(user)
+		}
+		m.mu.Lock()
+		if t := m.tracks[session]; t != nil {
+			t.volume = volume
+		}
+		m.mu.Unlock()
 	}
 	m.mu.Lock()
 	for s, t := range m.tracks {
@@ -208,6 +220,7 @@ func (m *Monitor) observe(ctx context.Context, session string, user int64, id st
 			m.mu.Lock()
 			t.disk = n
 			m.mu.Unlock()
+			m.measured(session, n)
 		}
 	}
 	m.mu.Lock()
@@ -332,21 +345,27 @@ func WorkspaceBytes(ctx context.Context, rt Runtime, containerID string) (int64,
 	return kb * 1024, nil
 }
 
-// UserDisk is the largest workspace size measured for a user's running sandboxes, and the limit.
-// A user's sessions share one workspace volume, so any of them measures the same thing.
-func (m *Monitor) UserDisk(user int64) (bytes, limit int64) {
+// WorkspaceDisk is the size measured for a workspace volume by a running sandbox that mounts it (0 when
+// none does), and the limit for one workspace.
+func (m *Monitor) WorkspaceDisk(volume string) (bytes, limit int64) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, t := range m.tracks {
-		if t.user == user && t.disk > bytes {
+		if t.volume == volume && t.disk > bytes {
 			bytes = t.disk
 		}
 	}
 	return bytes, m.Watchdog.Cfg.DiskBytesLimit
 }
 
+func (m *Monitor) measured(session string, n int64) {
+	if m.OnDisk != nil {
+		m.OnDisk(session, n)
+	}
+}
+
 // Remeasure measures a session's workspace now (instead of waiting for the next regular check)
-// and returns the user's current size and the limit. It is used after someone has been told their
+// It is used after someone has been told their
 // workspace is full, so freeing space takes effect straight away.
 func (m *Monitor) Remeasure(ctx context.Context, session string) {
 	m.mu.Lock()
@@ -364,5 +383,6 @@ func (m *Monitor) Remeasure(ctx context.Context, session string) {
 		t.disk = n
 		t.diskAt = time.Now()
 		m.mu.Unlock()
+		m.measured(session, n)
 	}
 }

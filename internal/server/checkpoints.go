@@ -17,12 +17,12 @@ import (
 )
 
 // markCheckpoint remembers where in the conversation a checkpoint was taken.
-func (a *App) markCheckpoint(ctx context.Context, userID int64, sessionID string, seq int, label string) {
+func (a *App) markCheckpoint(ctx context.Context, s *store.ChatSession, seq int, label string) {
 	var last int64
-	if ms, err := a.Store.ListMessages(ctx, sessionID, false); err == nil && len(ms) > 0 {
+	if ms, err := a.Store.ListMessages(ctx, s.ID, false); err == nil && len(ms) > 0 {
 		last = ms[len(ms)-1].ID
 	}
-	_ = a.Store.PutCheckpointMark(ctx, store.CheckpointMark{UserID: userID, Seq: seq, SessionID: sessionID, MessageID: last, Label: label, CreatedAt: a.Now()})
+	_ = a.Store.PutCheckpointMark(ctx, store.CheckpointMark{UserID: s.UserID, Workspace: s.Workspace, Seq: seq, SessionID: s.ID, MessageID: last, Label: label, CreatedAt: a.Now()})
 }
 
 // checkpointsFor builds a checkpoint manager that runs git inside the session's sandbox.
@@ -48,7 +48,7 @@ func (a *App) checkpointsFor(ctx context.Context, s *store.ChatSession, u *store
 }
 
 // handleCheckpoints lists the workspace's checkpoints, newest first, saying which belong to this
-// session (a user's sessions share one workspace).
+// session (a branched session shares its parent's workspace, and sessions from before each had its own share one).
 func (a *App) handleCheckpoints(w http.ResponseWriter, r *http.Request) {
 	s, ok := a.ownSession(w, r)
 	if !ok {
@@ -65,7 +65,7 @@ func (a *App) handleCheckpoints(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, "could not read the checkpoints: "+err.Error())
 		return
 	}
-	marks, _ := a.Store.ListCheckpointMarks(r.Context(), u.ID)
+	marks, _ := a.Store.ListCheckpointMarks(r.Context(), u.ID, s.Workspace)
 	bySeq := map[int]store.CheckpointMark{}
 	for _, mk := range marks {
 		bySeq[mk.Seq] = mk
@@ -136,7 +136,7 @@ func (a *App) handleCheckpointRestore(w http.ResponseWriter, r *http.Request) {
 	}
 	u := a.user(r)
 	if b.Conversation {
-		if mk, err := a.Store.GetCheckpointMark(r.Context(), u.ID, seq); err != nil || mk.SessionID != s.ID {
+		if mk, err := a.Store.GetCheckpointMark(r.Context(), u.ID, s.Workspace, seq); err != nil || mk.SessionID != s.ID {
 			writeErr(w, http.StatusBadRequest, "this checkpoint was taken in another session, so the conversation cannot be rewound to it")
 			return
 		}
@@ -152,11 +152,11 @@ func (a *App) handleCheckpointRestore(w http.ResponseWriter, r *http.Request) {
 	}
 	// the safety snapshot taken before the restore belongs to this session's conversation as it is now
 	if cps, err := m.List(r.Context()); err == nil && len(cps) > 0 {
-		a.markCheckpoint(r.Context(), u.ID, s.ID, cps[len(cps)-1].Seq, cps[len(cps)-1].Label)
+		a.markCheckpoint(r.Context(), s, cps[len(cps)-1].Seq, cps[len(cps)-1].Label)
 	}
 	rewound := int64(0)
 	if b.Conversation {
-		mk, _ := a.Store.GetCheckpointMark(r.Context(), u.ID, seq)
+		mk, _ := a.Store.GetCheckpointMark(r.Context(), u.ID, s.Workspace, seq)
 		rewound, _ = a.Store.AbandonMessagesAfter(r.Context(), s.ID, mk.MessageID)
 	}
 	_, _ = a.Store.AppendAudit(r.Context(), fmt.Sprintf("user:%d", u.ID), "checkpoint.restore", "session:"+s.ID, fmt.Sprintf("seq=%d conversation=%v", seq, b.Conversation))

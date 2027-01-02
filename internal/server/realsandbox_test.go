@@ -5,6 +5,7 @@ package server
 import (
 	"context"
 	"os"
+	"strconv"
 	"testing"
 	"time"
 
@@ -39,5 +40,23 @@ func realSandbox(t *testing.T, e *env) *sandbox.Manager {
 	if err := e.st.SetUserIDFloor(context.Background(), 920000+time.Now().UnixNano()%50000); err != nil {
 		t.Fatal(err)
 	}
+	// whatever the test's users leave behind: their sandboxes first, then every workspace
+	t.Cleanup(func() {
+		ctx := context.Background()
+		users, _ := e.st.ListUsers(ctx)
+		for _, u := range users {
+			cs, _ := d.List(ctx)
+			for _, c := range cs {
+				if c.Labels[sandbox.LabelUser] == strconv.FormatInt(u.ID, 10) {
+					_ = d.Remove(ctx, c.ID)
+				}
+			}
+			ss, _ := e.st.ListChatSessions(ctx, u.ID)
+			for _, s := range ss {
+				_ = d.RemoveVolume(ctx, sandbox.SessionVolume(u.ID, s.Workspace))
+			}
+			_ = d.RemoveVolume(ctx, sandbox.WorkspaceVolume(u.ID))
+		}
+	})
 	return sandbox.NewManager(d, cfg, nil)
 }

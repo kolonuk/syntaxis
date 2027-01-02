@@ -9,7 +9,9 @@ import (
 	"time"
 
 	"github.com/kolonuk/syntaxis/internal/agent"
+	"github.com/kolonuk/syntaxis/internal/lifecycle"
 	"github.com/kolonuk/syntaxis/internal/sandbox"
+	"github.com/kolonuk/syntaxis/internal/store"
 )
 
 // handleResources reports live CPU and memory use for the caller's session.
@@ -76,24 +78,55 @@ func (a *App) SandboxEvent(session string, ev sandbox.Event) {
 	}
 }
 
-// workspaceFull reports whether the user's workspace is over its size limit. Sessions are then
-// refused (a run would only make it worse) until the user frees space; the terminal stays open
-// so they can. The size is re-measured first, so deleting files takes effect at once.
-func (a *App) workspaceFull(ctx context.Context, userID int64, session string) (bool, int64, int64) {
+// userWorkspaces is how much all of a user's workspaces may hold together, as a multiple of the limit
+// for one.
+const userWorkspaces = 4
+
+// workspaceFull says why a session may not go on because of the space its files take ("" when it may).
+// A run would only make it worse; the terminal stays open so the user can delete files. The size is
+// measured again first, so deleting files takes effect at once.
+func (a *App) workspaceFull(ctx context.Context, s *store.ChatSession) string {
 	if a.Monitor == nil {
-		return false, 0, 0
+		return ""
 	}
-	used, limit := a.Monitor.UserDisk(userID)
-	if limit <= 0 || used < limit {
-		return false, used, limit
+	volume := sandbox.SessionVolume(s.UserID, s.Workspace)
+	used, limit := a.Monitor.WorkspaceDisk(volume)
+	if limit <= 0 {
+		return ""
 	}
-	a.Monitor.Remeasure(ctx, session)
-	used, limit = a.Monitor.UserDisk(userID)
-	return used >= limit, used, limit
+	total, _ := a.Store.WorkspaceBytes(ctx, s.UserID)
+	if used < limit && total < userWorkspaces*limit {
+		return ""
+	}
+	a.Monitor.Remeasure(ctx, s.ID)
+	if used, _ = a.Monitor.WorkspaceDisk(volume); used >= limit {
+		return fmt.Sprintf("This session's workspace is full (%d MiB of %d MiB). Delete some files, for example in the terminal tab, then send your message again.", mib(used), mib(limit))
+	}
+	if total, _ = a.Store.WorkspaceBytes(ctx, s.UserID); total >= userWorkspaces*limit {
+		return fmt.Sprintf("The files of all your sessions together take %d MiB of the %d MiB you may use. Delete sessions you no longer need, then send your message again.", mib(total), mib(userWorkspaces*limit))
+	}
+	return ""
 }
 
 func mib(n int64) int64 { return n >> 20 }
 
-func workspaceFullMessage(used, limit int64) string {
-	return fmt.Sprintf("Your workspace is full (%d MiB of %d MiB). Delete some files, for example in the terminal tab, then send your message again.", mib(used), mib(limit))
+// removeSession deletes a session with its sandbox and, unless another session shares it, its
+// workspace. A volume that cannot be removed now is left to the retention job.
+func (a *App) removeSession(ctx context.Context, s *store.ChatSession) error {
+	if run := a.Runs.Get(s.ID); run != nil {
+		run.Stop()
+	}
+	a.Terms.CloseSession(s.ID, "The session was deleted.")
+	if s.SandboxID != "" && a.Sandbox != nil {
+		_ = a.Sandbox.Destroy(ctx, s.ID, s.SandboxID)
+	}
+	if err := a.Store.DeleteChatSession(ctx, s.ID); err != nil {
+		return err
+	}
+	if a.Sandbox != nil {
+		if err := lifecycle.RemoveOrphans(ctx, a.Store, a.Sandbox.RT, s.UserID); err != nil {
+			a.Log.Info("a deleted session's workspace will be removed later", "session", s.ID, "err", err)
+		}
+	}
+	return nil
 }

@@ -47,7 +47,7 @@ type Service struct {
 // InstanceOwner is the owner id of the single instance bot key.
 const InstanceOwner int64 = 0
 
-func aad(owner int64) string { return fmt.Sprintf("signing:%d", owner) }
+func aad(owner int64) string { return vault.AADSigning(owner) }
 
 // EnsureKey returns the public key (authorized_keys format), generating a key
 // pair on first use. owner 0 is the instance bot key.

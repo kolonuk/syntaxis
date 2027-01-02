@@ -96,3 +96,24 @@ func Rotate(old, next *Vault, ct []byte, aad string) ([]byte, error) {
 	}
 	return next.Seal(pt, aad)
 }
+
+// The additional data each kind of sealed value is bound to. A value only opens under the name it was
+// sealed for, so a row copied to another owner or column is useless. They live here because the code
+// that seals them and the code that rotates the master key must agree.
+
+// AADSecret is for a row of the secrets table in the instance or a user's scope.
+func AADSecret(scope string, owner int64, name string) string {
+	return fmt.Sprintf("%s:%d:%s", scope, owner, name)
+}
+
+// AADSigning is for a commit-signing key.
+func AADSigning(owner int64) string { return fmt.Sprintf("signing:%d", owner) }
+
+// AADTOTP is for an account's two-factor seed.
+func AADTOTP(kind string, id int64) string { return fmt.Sprintf("totp:%s:%d", kind, id) }
+
+// AADProvider is for a model provider's API key.
+func AADProvider(name string) string { return "provider:" + name }
+
+// AADShare is for the secret in a shared link.
+func AADShare(id string) string { return "share:" + id }

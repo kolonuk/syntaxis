@@ -128,7 +128,7 @@ func (a *App) handleTerminal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var secretEnv []string
-	if env, _, err := a.Secrets.Snapshot(r.Context(), u.ID); err == nil {
+	if env, _, _, err := a.sessionEnv(r.Context(), u.ID, s); err == nil {
 		secretEnv = mergeEnv(nil, env) // read now: the shell sees what Settings holds at this moment
 	}
 	conn, err := websocket.Accept(w, r, nil) // same-origin only (the library checks Origin against Host)

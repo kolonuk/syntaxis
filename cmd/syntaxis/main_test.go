@@ -115,9 +115,17 @@ func TestRotateKeyCommand(t *testing.T) {
 	_ = os.WriteFile(f1, k1.Bytes(), 0o600)
 	_ = os.WriteFile(f2, k2.Bytes(), 0o600)
 	t.Setenv("SYNTAXIS_DATA_DIR", dir)
+	t.Setenv("SYNTAXIS_MASTER_KEY_FILE", f1)
 	var out bytes.Buffer
-	if err := run([]string{"rotate-key", f1, f2}, &out, &out); err != nil || !strings.Contains(out.String(), "re-encrypted 0 secrets") {
+	if err := run([]string{"rotate-key", f1, f2}, &out, &out); err != nil || !strings.Contains(out.String(), "re-encrypted 0 values") {
 		t.Fatalf("%q %v", out.String(), err)
+	}
+	// the database now belongs to the new key: the old one is refused, as at start-up
+	if err := run([]string{"rotate-key", f1, f2}, &out, &out); err == nil || !strings.Contains(err.Error(), "nothing was changed") {
+		t.Fatalf("the old key was accepted again: %v", err)
+	}
+	if err := run([]string{"rotate-key", f2, f1}, &out, &out); err != nil {
+		t.Fatalf("rotating back: %v", err)
 	}
 	if err := run([]string{"rotate-key", f1}, &out, &out); err == nil {
 		t.Fatal("args")

@@ -67,8 +67,8 @@ func (a *App) handleEdit(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "message is empty or too long")
 		return
 	}
-	if full, used, limit := a.workspaceFull(r.Context(), u.ID, s.ID); full {
-		writeErr(w, http.StatusInsufficientStorage, workspaceFullMessage(used, limit))
+	if why := a.workspaceFull(r.Context(), s); why != "" {
+		writeErr(w, http.StatusInsufficientStorage, why)
 		return
 	}
 	var before int64 // everything after this id is set aside
@@ -137,7 +137,7 @@ func (a *App) handleFork(w http.ResponseWriter, r *http.Request) {
 	}
 	now := a.Now().UTC()
 	c := store.ChatSession{ID: newID(), UserID: u.ID, Title: branchTitle(s.Title), ProviderID: s.ProviderID, Model: s.Model, Autonomy: s.Autonomy,
-		State: "idle", CreatedAt: now, UpdatedAt: now, Image: s.Image, EnvNote: s.EnvNote,
+		State: "idle", CreatedAt: now, UpdatedAt: now, Image: s.Image, EnvNote: s.EnvNote, Workspace: s.Workspace,
 		RepoKind: s.RepoKind, RepoName: s.RepoName, RepoURL: s.RepoURL, RepoBase: s.RepoBase}
 	if s.RepoName != "" {
 		c.RepoBranch = workBranch(c.ID)

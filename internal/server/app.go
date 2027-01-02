@@ -224,8 +224,28 @@ func (a *App) logRequests(next http.Handler) http.Handler {
 		if sw.code == http.StatusOK && strings.HasPrefix(r.URL.Path, "/internal/firewall") {
 			return
 		}
-		a.Log.Info("http", "method", r.Method, "path", r.URL.Path, "status", sw.code, "ms", time.Since(start).Milliseconds())
+		a.Log.Info("http", "method", r.Method, "path", logPath(r.URL.Path), "status", sw.code, "ms", time.Since(start).Milliseconds())
 	})
+}
+
+// logPath is a request path as it may be logged. The address of a webhook and of a shared link holds the
+// secret that opens it, so everything from there on is left out.
+func logPath(p string) string {
+	const hidden = "[hidden]"
+	seg := strings.Split(strings.TrimLeft(p, "/"), "/")
+	for i, s := range seg {
+		keep := -1
+		switch s {
+		case "hooks": // /hooks/{id}/{token}; /api/hooks and /api/users/{id}/hooks have nothing after them
+			keep = i + 2
+		case "shared", "s": // /api/shared/{token} and the page that shows it, /s/{token}
+			keep = i + 1
+		}
+		if keep >= 0 && keep < len(seg) {
+			return "/" + strings.Join(append(append([]string{}, seg[:keep]...), hidden), "/")
+		}
+	}
+	return p
 }
 
 type statusWriter struct {

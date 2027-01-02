@@ -114,9 +114,8 @@ func (a *App) writableSession(w http.ResponseWriter, r *http.Request, create boo
 		writeErr(w, http.StatusConflict, "The agent is working in these files. Stop it or wait until it has finished.")
 		return nil, nil, "", false
 	}
-	u := a.user(r)
-	if full, used, limit := a.workspaceFull(r.Context(), u.ID, s.ID); full {
-		writeErr(w, http.StatusInsufficientStorage, workspaceFullMessage(used, limit))
+	if why := a.workspaceFull(r.Context(), s); why != "" {
+		writeErr(w, http.StatusInsufficientStorage, why)
 		return nil, nil, "", false
 	}
 	return a.fileSession(w, r, create)

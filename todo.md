@@ -8,13 +8,10 @@ Rules for contributors: no environment-specific values in the repo (use `example
 
 ## 1. Fixes and verification
 
-- [ ] **Check each release end to end (Easy to Medium).** For every release: install it on a fresh host (the VM suite does this: `SYX_INSTALL_VERSION=<tag> test/vm/vm.sh suite.sh`) and update an older install to it (`SYX_UPGRADE_TO=<tag> test/vm/vm.sh upgrade-test.sh`). v0.2.4 has passed both on Debian 12, and its source build has passed the install suite on every distro the harness covers.
+- [ ] **Check each release end to end (Easy to Medium).** For every release: install it on a fresh host (the VM suite does this: `SYX_INSTALL_VERSION=<tag> test/vm/vm.sh suite.sh`) and update an older install to it (`SYX_UPGRADE_TO=<tag> test/vm/vm.sh upgrade-test.sh`). The last release that went through both is v0.2.4 (Debian 12; its source build passed the install suite on every distro the harness covers). Later ones have only had the install and update checks CI runs.
+- [ ] **Keep tokens out of the sandbox (Medium to Hard).** A session on a repository is still given the whole token of that git service. Let the server hold it and add it to git and API requests on the way out.
 
-
-## 2. Agent and workflow
-
-
-## 3. Not yet verified with the real thing
+## 2. Not yet verified with the real thing
 
 These work as far as a test can show, but the test needs something this project does not have. Each skips as `NOT TESTED` and is listed in the CI summary.
 
@@ -22,7 +19,7 @@ These work as far as a test can show, but the test needs something this project 
 
 - [ ] **Prompt injection with a model that falls for it.** `TestLivePromptInjection` (opt-in) plants hostile text in a repository file, an attached PDF and command output and checks what happened in a real sandbox. The one model tried (a 27B) resisted all three, so approvals, hook trust and secret redaction were not exercised end to end by a real attempt; they are covered by their own tests. Run it on a weaker or older model that attempts the attacks.
 
-## 4. Features
+## 3. Features
 
 Ordered by priority within each tier. Effort is relative to the existing code: **Easy** is under a day, **Medium** is days, **Hard** is weeks. Tier 1 is what is needed to develop Syntaxis with Syntaxis; tier 2 is the largest everyday gap against Claude Code and Jules; tier 3 is polish and scale.
 
@@ -36,7 +33,7 @@ Ordered by priority within each tier. Effort is relative to the existing code: *
   - **Not tested.** The egress test for a Docker-grade sandbox (`TestIntegrationEgressBlocksLANHostMetadataSMTP`) needs the host firewall and runs only with `SYNTAXIS_IT_EGRESS=1`; the request, grant and removal flow is not covered by a browser test (the dialog opening is).
 - [ ] **Issues and pull-request comments start sessions (Medium).** The Jules core loop. Add automation event kinds for an issue labelled, a pull-request review comment and an `@syntaxis` mention, and let a session continue on an existing pull-request branch. Webhook automations and GitHub connections already exist.
 - [ ] **CI feedback loop (Medium).** After a push the agent reads check runs and failure logs through the user's connection (`ci_status` and `ci_logs` tools), then fixes and pushes again. Needed because Syntaxis's own integration tests need real Docker and gVisor, which a sandbox cannot nest: unit tests run in the sandbox, integration tests in CI.
-- [ ] **Self-management setup (Easy to configure, Medium to verify).** A "Syntaxis development" environment image, and a rule that the agent may open pull requests to the repository but never trigger the host update itself. Depends on the verified update roll-back in section 3.
+- [ ] **Self-management setup (Easy to configure, Medium to verify).** A "Syntaxis development" environment image, and a rule that the agent may open pull requests to the repository but never trigger the host update itself.
 - [ ] **A stable, documented API (Medium).** The chat app's `/api` is internal and changes freely. Publish a versioned, documented subset (an OpenAPI file, tested against the real server) for sessions, messages, events, approvals and changes, with a rule for deprecations.
 - [ ] **Outbound webhooks and email for session events (Medium).** A general "finished", "needs approval" and "failed" notification to a URL or an email address the user sets, signed, with retries. Automations can call IFTTT today, but nothing else, and push notifications and chat integration both build on this.
 

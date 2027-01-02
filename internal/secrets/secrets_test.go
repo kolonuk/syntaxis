@@ -132,28 +132,6 @@ func TestAuditNeverContainsValues(t *testing.T) {
 	}
 }
 
-func TestRotateAll(t *testing.T) {
-	s, st := newSvc(t)
-	_ = s.Put(ctx, ScopeInstance, 0, "PROV", "instance-value-1")
-	_ = s.Put(ctx, ScopeUser, 1, "TOK", "user-one-value-1")
-	_ = s.Put(ctx, ScopeUser, 2, "TOK", "user-two-value-2")
-	next, _ := vault.New(bytes.Repeat([]byte{9}, 32))
-	n, err := RotateAll(ctx, st, s.Vault, next, []int64{1, 2})
-	if err != nil || n != 3 {
-		t.Fatalf("%d %v", n, err)
-	}
-	if _, err := s.Get(ctx, ScopeUser, 1, "TOK"); err == nil {
-		t.Fatal("old key still decrypts")
-	}
-	s2 := &Service{Store: st, Vault: next}
-	if v, _ := s2.Get(ctx, ScopeUser, 2, "TOK"); v != "user-two-value-2" {
-		t.Fatal("rotation corrupted data")
-	}
-	if v, _ := s2.Get(ctx, ScopeInstance, 0, "PROV"); v != "instance-value-1" {
-		t.Fatal("instance secret")
-	}
-}
-
 func TestSnapshotIsAlwaysCurrent(t *testing.T) {
 	s, _ := newSvc(t)
 	env, r, _ := s.Snapshot(ctx, 1)
