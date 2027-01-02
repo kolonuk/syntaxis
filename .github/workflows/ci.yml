@@ -215,7 +215,7 @@ jobs:
       - name: The same sandbox tests through the validating Docker proxy
         run: |
           go build -o bin/syntaxis ./cmd/syntaxis
-          sudo ./bin/syntaxis docker-proxy -listen 127.0.0.1:2375 -network syntaxis-sandbox &
+          sudo ./bin/syntaxis docker-proxy -listen 127.0.0.1:2375 -network syntaxis-sandbox -allow-docker-grade &   # the egress test also checks that grade
           for i in $(seq 1 20); do curl -sf http://127.0.0.1:2375/_ping && break; sleep 0.5; done
           # a privileged container must be refused
           if DOCKER_HOST=tcp://127.0.0.1:2375 docker run --rm --privileged -v /:/host alpine:3.20 true; then
