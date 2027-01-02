@@ -3,9 +3,11 @@ updates:
   - package-ecosystem: gomod
     directory: /
     schedule: { interval: weekly }
+    groups: { all: { patterns: ["*"], update-types: [minor, patch] } } # one pull request, not one per package
   - package-ecosystem: npm
     directory: /web
     schedule: { interval: weekly }
+    groups: { all: { patterns: ["*"], update-types: [minor, patch] } } # one pull request, not one per package
     ignore:
       # typescript-eslint does not accept TypeScript 7 yet (npm ci fails with ERESOLVE), so a major
       # bump cannot build. Remove this when typescript-eslint lists TypeScript 7 as supported.
@@ -14,12 +16,16 @@ updates:
   - package-ecosystem: docker
     directory: /
     schedule: { interval: weekly }
+    groups: { all: { patterns: ["*"], update-types: [minor, patch] } } # one pull request, not one per package
   - package-ecosystem: docker
     directory: /images/sandbox
     schedule: { interval: weekly }
+    groups: { all: { patterns: ["*"], update-types: [minor, patch] } } # one pull request, not one per package
   - package-ecosystem: docker-compose
     directory: /deploy
     schedule: { interval: weekly }
+    groups: { all: { patterns: ["*"], update-types: [minor, patch] } } # one pull request, not one per package
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly }
+    groups: { all: { patterns: ["*"], update-types: [minor, patch] } } # one pull request, not one per package
