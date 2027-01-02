@@ -72,7 +72,7 @@ jobs:
           ./actionlint -color -shellcheck=   # the scripts are linted by shellcheck in the install job
       - name: Every action is pinned to a commit
         run: |
-          if grep -rnE 'uses: ' .github/workflows | grep -vE 'uses: [^ ]+@[0-9a-f]{40}( |$)'; then
+          if grep -rnE '^ *(- )?uses: ' .github/workflows | grep -vE 'uses: [^ ]+@[0-9a-f]{40}( |$)'; then
             echo "pin these to a full commit: a tag can be moved to other code"; exit 1
           fi
       - name: The image signature check accepts a signed image and refuses others
