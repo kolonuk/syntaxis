@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kolonuk/syntaxis/internal/seccomp"
 	"github.com/kolonuk/syntaxis/internal/testenv"
 )
 
@@ -172,7 +173,7 @@ func (f *fx) sandboxBody() map[string]any {
 		"Image": image, "User": "10001:10001", "Cmd": []string{"sleep", "infinity"},
 		"Labels": map[string]string{"io.syntaxis.managed": "true", "io.syntaxis.user": f.userID(), "io.syntaxis.test": f.id},
 		"HostConfig": map[string]any{
-			"Runtime": "runsc", "ReadonlyRootfs": true, "CapDrop": []string{"ALL"}, "SecurityOpt": []string{"no-new-privileges:true"},
+			"Runtime": "runsc", "ReadonlyRootfs": true, "CapDrop": []string{"ALL"}, "SecurityOpt": []string{"no-new-privileges:true", seccomp.Option},
 			"Memory": 256 << 20, "NanoCPUs": 1e9, "PidsLimit": 64, "NetworkMode": f.net,
 			"Tmpfs": map[string]string{"/tmp": "rw"},
 			"Mounts": []map[string]any{
@@ -251,6 +252,12 @@ func TestDangerousContainerCreatesAreRefused(t *testing.T) {
 		"unlabelled": func(b map[string]any) { b["Labels"] = map[string]string{"io.syntaxis.test": "x"} },
 		"other network join": func(b map[string]any) {
 			b["NetworkingConfig"] = map[string]any{"EndpointsConfig": map[string]any{"bridge": map[string]any{}}}
+		},
+		"a filter of its own": func(b map[string]any) {
+			hc(b)["SecurityOpt"] = []string{"no-new-privileges:true", `seccomp={"defaultAction":"SCMP_ACT_ALLOW"}`}
+		},
+		"the filter with more allowed": func(b map[string]any) {
+			hc(b)["SecurityOpt"] = []string{"no-new-privileges:true", strings.Replace(seccomp.Option, `"keyctl"]`, `"keyctl","bpf"]`, 1)}
 		},
 		// zero in any spelling is root to Docker, and a name means whatever the image says
 		"root as 00":      func(b map[string]any) { b["User"] = "00" },
@@ -431,6 +438,7 @@ func TestContainerListShowsOnlySyntaxisContainers(t *testing.T) {
 func (f *fx) dockerGradeBody() map[string]any {
 	b := f.sandboxBody()
 	hc(b)["Runtime"] = ""
+	hc(b)["SecurityOpt"] = []string{"no-new-privileges:true"}
 	b["Labels"].(map[string]string)["io.syntaxis.grade"] = "docker"
 	return b
 }
@@ -520,7 +528,10 @@ func TestDockerGradeStaysHardened(t *testing.T) {
 		"unconfined": func(b map[string]any) {
 			hc(b)["SecurityOpt"] = []string{"no-new-privileges:true", "seccomp=unconfined"}
 		},
-		"no nnp":          func(b map[string]any) { hc(b)["SecurityOpt"] = []string{} },
+		"no nnp": func(b map[string]any) { hc(b)["SecurityOpt"] = []string{} },
+		"gVisor's filter on the host's kernel": func(b map[string]any) {
+			hc(b)["SecurityOpt"] = []string{"no-new-privileges:true", seccomp.Option}
+		},
 		"root user":       func(b map[string]any) { b["User"] = "0" },
 		"writable rootfs": func(b map[string]any) { hc(b)["ReadonlyRootfs"] = false },
 		"no pids limit":   func(b map[string]any) { delete(hc(b), "PidsLimit") },

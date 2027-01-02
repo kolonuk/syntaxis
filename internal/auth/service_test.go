@@ -507,7 +507,7 @@ func TestRotationPolicy(t *testing.T) {
 	a, _ := f.st.GetAccount(ctx, store.KindUser, u.ID)
 	p, _ := f.s.Authenticate(ctx, store.KindUser, r.SessionToken)
 	_ = a
-	if err := f.s.ChangePassword(ctx, p, goodPW, "a brand new passphrase"); err != nil {
+	if err := f.s.ChangePassword(ctx, p, goodPW, "a brand new passphrase", false); err != nil {
 		t.Fatal(err)
 	}
 	r, _ = f.s.Login(ctx, store.KindUser, "a@example.com", "a brand new passphrase", "1.1.1.1")
@@ -544,16 +544,16 @@ func TestChangePasswordRules(t *testing.T) {
 	r, _ := f.s.Login(ctx, store.KindUser, "a@example.com", goodPW, "1.1.1.1")
 	other, _ := f.s.Login(ctx, store.KindUser, "a@example.com", goodPW, "1.1.1.2")
 	p, _ := f.s.Authenticate(ctx, store.KindUser, r.SessionToken)
-	if err := f.s.ChangePassword(ctx, p, "wrong", "a brand new passphrase"); !errors.Is(err, ErrInvalidCredentials) {
+	if err := f.s.ChangePassword(ctx, p, "wrong", "a brand new passphrase", false); !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatal("wrong current")
 	}
-	if err := f.s.ChangePassword(ctx, p, goodPW, "short"); !errors.Is(err, ErrWeakPassword) {
+	if err := f.s.ChangePassword(ctx, p, goodPW, "short", false); !errors.Is(err, ErrWeakPassword) {
 		t.Fatal("weak new")
 	}
-	if err := f.s.ChangePassword(ctx, p, goodPW, goodPW); !errors.Is(err, ErrWeakPassword) {
+	if err := f.s.ChangePassword(ctx, p, goodPW, goodPW, false); !errors.Is(err, ErrWeakPassword) {
 		t.Fatal("same password accepted")
 	}
-	if err := f.s.ChangePassword(ctx, p, goodPW, "a brand new passphrase"); err != nil {
+	if err := f.s.ChangePassword(ctx, p, goodPW, "a brand new passphrase", false); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.s.Authenticate(ctx, store.KindUser, other.SessionToken); err == nil {

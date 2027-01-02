@@ -72,7 +72,7 @@ Needs: a Linux machine that meets the [requirements](getting-started.md#requirem
 4. Install, with the same version. This installs Docker, gVisor, the firewall units and the update service, and starts an empty instance. It prints no admin link, because the accounts come from the backup:
 
    ```sh
-   sudo sh scripts/install.sh --yes --version v0.2.2
+   sudo sh scripts/install.sh --yes --version v0.3.1
    ```
 
    If the old install was built from source (it was installed without `--version`; `MANIFEST` then shows `dev` and a commit), check out that commit in step 2 and leave `--version` out here. The installer builds the images, which takes longer.

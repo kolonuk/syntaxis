@@ -930,3 +930,55 @@ describe("MCP hosted-only explanation", () => {
     ).toBeInTheDocument();
   });
 });
+
+describe("MCP tools that run without asking", () => {
+  const server = (no_ask: string[], tools = true) => ({
+    name: "com.example/fs",
+    package: "@example/fs@1.0.0",
+    type: "npm",
+    env_secrets: {},
+    approved_by: "admin:1",
+    tools: tools
+      ? [
+          { name: "read", says_read_only: true },
+          { name: "write", says_read_only: false },
+        ]
+      : [],
+    no_ask,
+  });
+  it("is the admin's choice per tool, whatever the server claims", async () => {
+    const puts: unknown[] = [];
+    let allowed: string[] = [];
+    _setFetch((async (url: string, init?: RequestInit) => {
+      const path = String(url);
+      if (init?.method === "PUT") {
+        const body = JSON.parse(String(init.body)) as { tools: string[] };
+        puts.push({ path, body });
+        allowed = body.tools;
+        return new Response("{}", { status: 200 });
+      }
+      const body = path.includes("/mcp/approved")
+        ? [server(allowed)]
+        : path.includes("/mcp/suggestions")
+          ? { user_credentials: [], suggestions: [] }
+          : [];
+      return new Response(JSON.stringify(body), { status: 200 });
+    }) as typeof fetch);
+    wrap(<McpTab />);
+    fireEvent.click(await screen.findByText(/all ask the user first/));
+    // a claim is shown as a claim and switches nothing on
+    expect(screen.getByText("says it only reads")).toBeTruthy();
+    const read = screen.getByRole("switch", { name: "read runs without asking" });
+    expect((read as HTMLInputElement).checked).toBe(false);
+    fireEvent.click(read);
+    await waitFor(() =>
+      expect(puts).toEqual([
+        {
+          path: "/api/mcp/approved/no-ask",
+          body: { name: "com.example/fs", tools: ["read"] },
+        },
+      ]),
+    );
+    expect(await screen.findByText(/1 run without asking/)).toBeTruthy();
+  });
+});

@@ -36,6 +36,8 @@ import (
 	"github.com/docker/docker/api/types/mount"
 	"github.com/docker/docker/api/types/network"
 	"github.com/docker/docker/api/types/volume"
+
+	"github.com/kolonuk/syntaxis/internal/seccomp"
 )
 
 // Labels and names shared with the sandbox package (kept here to avoid an import cycle
@@ -649,9 +651,17 @@ func checkContainerCreate(p *Proxy, r *http.Request, _ []string, body []byte) ([
 		}
 	}
 	for _, o := range hc.SecurityOpt {
-		if o != "no-new-privileges" && o != "no-new-privileges:true" {
-			add("security option " + o + " is forbidden")
+		if o == "no-new-privileges" || o == "no-new-privileges:true" {
+			continue
 		}
+		// the one filter a gVisor sandbox may have instead of Docker's own; on the host's kernel, never
+		if o == seccomp.Option && sandbox && !dockerGrade {
+			continue
+		}
+		if len(o) > 60 {
+			o = o[:60] + "..."
+		}
+		add("security option " + o + " is forbidden")
 	}
 	if dockerGrade {
 		if hc.Runtime != "" && hc.Runtime != "runc" {

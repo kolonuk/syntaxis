@@ -158,7 +158,7 @@ func SafePath(p string) (string, error) {
 type Output struct {
 	Text      string
 	IsError   bool
-	Untrusted bool   // content from outside (web/skills/repo); wrap before showing the model
+	Untrusted bool   // content from outside the workspace (web, MCP, documents); all tool output is marked for the model
 	Blocked   bool   // scanner blocked a push/commit
 	Question  string // set for ask_user: the loop waits for the user
 	Plan      string // set for propose_plan: the run ends and the user decides
@@ -218,7 +218,8 @@ func parseTodos(raw json.RawMessage) ([]Todo, error) {
 type MCPBridge interface {
 	Defs() []provider.ToolDef
 	Has(name string) bool
-	ReadOnly(name string) bool
+	// NoAsk is the admin's decision that a tool may run without asking the user.
+	NoAsk(name string) bool
 	Call(ctx context.Context, name string, args json.RawMessage) (text string, isError bool, err error)
 }
 

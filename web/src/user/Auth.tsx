@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import { useState, type FormEvent } from "react";
 import { post, setCsrf, errText } from "../lib/api";
-import { Banner, Button, Card, Input } from "../ui/ui";
+import { Banner, Button, Card, Input, Toggle } from "../ui/ui";
 
 interface LoginResult {
   needs_mfa: boolean;
@@ -233,6 +233,7 @@ export function SetPassword({
 export function ChangePassword({ onDone, forced }: { onDone: () => void; forced?: boolean }) {
   const [cur, setCur] = useState("");
   const [pw, setPw] = useState("");
+  const [keep, setKeep] = useState(false);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   async function submit(e: FormEvent) {
@@ -240,7 +241,7 @@ export function ChangePassword({ onDone, forced }: { onDone: () => void; forced?
     setBusy(true);
     setErr("");
     try {
-      await post("/password/change", { current: cur, new: pw });
+      await post("/password/change", { current: cur, new: pw, keep_tokens: keep });
       onDone();
     } catch (x) {
       setErr(errText(x));
@@ -273,6 +274,11 @@ export function ChangePassword({ onDone, forced }: { onDone: () => void; forced?
         onChange={(e) => setPw(e.target.value)}
         required
       />
+      <Toggle label="Keep my API tokens working" checked={keep} onChange={setKeep} />
+      <p className="muted">
+        You are signed out everywhere. Your API tokens are revoked too, unless you keep them. Do not
+        keep them if someone else may have had your password.
+      </p>
       <Button variant="primary" type="submit" loading={busy}>
         Change password
       </Button>

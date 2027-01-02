@@ -37,8 +37,10 @@ func TestIntegrationRealMCPServerInGVisor(t *testing.T) {
 	if err := d.EnsureNetwork(ctx, cfg.Network); err != nil {
 		t.Fatal(err)
 	}
-	ap := Approval{Name: "io.modelcontextprotocol/everything", Package: Package{RegistryType: "npm", Identifier: "@modelcontextprotocol/server-everything", Version: "2.3.0", Transport: "stdio"}}
+	ap := Approval{Name: "io.modelcontextprotocol/everything", Package: Package{RegistryType: "npm", Identifier: "@modelcontextprotocol/server-everything", Version: "2.3.0", Transport: "stdio"}, NoAsk: []string{"echo"}}
 	b := NewBridge(d, cfg)
+	var seen []SeenTool
+	b.Seen = func(_ string, tools []SeenTool) { seen = tools }
 	defer b.Stop(ctx)
 	sctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
@@ -54,6 +56,20 @@ func TestIntegrationRealMCPServerInGVisor(t *testing.T) {
 	if echo == "" {
 		t.Fatalf("echo tool not offered; tools: %+v", b.Defs())
 	}
+	// only what the admin chose runs without asking, whatever the server says about its tools
+	if len(seen) != len(b.Defs()) {
+		t.Fatalf("%d tools recorded, %d offered", len(seen), len(b.Defs()))
+	}
+	claims := 0
+	for _, s := range seen {
+		if s.ReadOnly {
+			claims++
+		}
+		if got := b.NoAsk(FullName(ap.Name, s.Name)); got != (s.Name == "echo") {
+			t.Errorf("%s (says read-only: %v): runs without asking = %v", s.Name, s.ReadOnly, got)
+		}
+	}
+	t.Logf("%d of %d tools call themselves read-only", claims, len(seen))
 	text, isErr, err := b.Call(sctx, echo, json.RawMessage(`{"message":"hello from syntaxis"}`))
 	if err != nil || isErr || !strings.Contains(text, "hello from syntaxis") {
 		t.Fatalf("%q %v %v", text, isErr, err)

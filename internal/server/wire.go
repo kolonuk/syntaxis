@@ -387,8 +387,16 @@ func (a *App) runSession(ctx context.Context, run *Run, s *store.ChatSession, u 
 	// history from the DB (non-abandoned), so sessions resume
 	history, _ := a.Store.ListMessages(bg, s.ID, false)
 	var msgs []provider.Message
+	tools := map[string]string{} // call id to tool name
 	for _, m := range history {
-		msgs = append(msgs, toProviderMessage(m))
+		pm := toProviderMessage(m)
+		for _, c := range pm.ToolCalls {
+			tools[c.ID] = c.Name
+		}
+		if pm.Role == "tool" {
+			pm.Content = agent.ToolHistory(tools[pm.ToolCallID], pm.Content)
+		}
+		msgs = append(msgs, pm)
 	}
 
 	vision := a.modelSeesImages(bg, pr, s.Model)
@@ -417,6 +425,7 @@ func (a *App) runSession(ctx context.Context, run *Run, s *store.ChatSession, u 
 			MaxTurns: w.MaxTurns, ToolOutputMax: w.ToolOutput, MaxDuration: 2 * time.Hour},
 		Deps: agent.Deps{
 			Chat: chat, Tools: ex, Policy: policy, Images: imagesFor,
+			Autonomy:     func(c context.Context) agent.Autonomy { return a.liveAutonomy(c, s.ID) },
 			HookTime:     func(d time.Duration) { a.addHookTime(s.ID, d) },
 			ApprovalNote: a.approvalNote(bg, u.ID),
 			Approve:      func(c context.Context, r agent.ApprovalRequest) (bool, error) { return run.Approve(c, r.CallID) },
@@ -476,6 +485,16 @@ func (a *App) runSession(ctx context.Context, run *Run, s *store.ChatSession, u 
 	if state != "error" && res.Status != agent.StatusStopped {
 		a.titleSession(*s, *u)
 	}
+}
+
+// liveAutonomy is a session's autonomy level as it is stored now. When it cannot be read the agent asks
+// about everything.
+func (a *App) liveAutonomy(ctx context.Context, sessionID string) agent.Autonomy {
+	s, err := a.Store.GetChatSession(ctx, sessionID)
+	if err != nil {
+		return agent.AskAll
+	}
+	return agent.Autonomy(s.Autonomy)
 }
 
 func summarisable(prev string, older []provider.Message) []provider.Message {

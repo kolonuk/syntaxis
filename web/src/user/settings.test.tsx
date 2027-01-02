@@ -9,6 +9,7 @@ import { CommandsEditor, HooksEditor, Notes, parseHooks } from "./AgentSettings"
 import { Secrets, SETTINGS_GROUPS, Settings, UsagePanel } from "./Settings";
 import { scopeText } from "./SessionScope";
 import { ApiTokens } from "./ApiTokens";
+import { ChangePassword } from "./Auth";
 import { Files, FILES_POLL_MS } from "./Files";
 
 afterEach(cleanup);
@@ -586,5 +587,28 @@ describe("Which sessions get a credential", () => {
         body: { every_session: true, repos: [] },
       }),
     );
+  });
+});
+
+describe("Changing the password", () => {
+  it("revokes API tokens unless the user keeps them", async () => {
+    const calls = api({ "POST /password/change": { ok: true } });
+    wrap(<ChangePassword onDone={() => {}} />);
+    const change = () => {
+      fireEvent.change(screen.getByLabelText("Current password"), { target: { value: "old" } });
+      fireEvent.change(screen.getByLabelText("New password"), { target: { value: "new" } });
+      fireEvent.click(screen.getByRole("button", { name: "Change password" }));
+    };
+    change();
+    await waitFor(() => expect(calls[0]?.body).toMatchObject({ keep_tokens: false }));
+    fireEvent.click(screen.getByRole("switch", { name: "Keep my API tokens working" }));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Change password" })).toHaveProperty(
+        "disabled",
+        false,
+      ),
+    );
+    change();
+    await waitFor(() => expect(calls[1]?.body).toMatchObject({ keep_tokens: true }));
   });
 });

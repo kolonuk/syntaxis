@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -25,6 +26,8 @@ type Bridge struct {
 	Log func(msg string)
 	// Owner is the user the servers run for (their egress mode applies to the containers).
 	Owner Owner
+	// Seen is told which tools a server offers when it has started.
+	Seen func(server string, tools []SeenTool)
 
 	mu      sync.Mutex
 	servers map[string]*running
@@ -42,6 +45,7 @@ type running struct {
 type toolRef struct {
 	server *running
 	tool   Tool
+	noAsk  bool // the admin lets it run without asking
 }
 
 // NewBridge returns an empty bridge.
@@ -116,10 +120,20 @@ func (b *Bridge) Start(ctx context.Context, ap Approval, secretValues map[string
 	r := &running{name: ap.Name, id: id, cl: cl, att: att, tools: tools}
 	b.mu.Lock()
 	b.servers[ap.Name] = r
+	seen := make([]SeenTool, 0, len(tools))
 	for _, t := range tools {
-		b.tools[FullName(ap.Name, t.Name)] = toolRef{r, t}
+		full := FullName(ap.Name, t.Name)
+		ref := toolRef{r, t, slices.Contains(ap.NoAsk, t.Name)}
+		if old, taken := b.tools[full]; taken && !old.noAsk {
+			ref.noAsk = false // two tools with one name for the model: the stricter answer holds
+		}
+		b.tools[full] = ref
+		seen = append(seen, SeenTool{Name: t.Name, ReadOnly: t.Annotations.ReadOnlyHint})
 	}
 	b.mu.Unlock()
+	if b.Seen != nil {
+		b.Seen(ap.Name, seen)
+	}
 	return nil
 }
 
@@ -150,12 +164,12 @@ func (b *Bridge) Has(full string) bool {
 	return ok
 }
 
-// ReadOnly reports the server's readOnlyHint for a tool. Untrusted: it only
-// ever relaxes approval for hints the admin-approved server itself declares.
-func (b *Bridge) ReadOnly(full string) bool {
+// NoAsk reports whether the admin lets a tool run without asking the user. What the server claims about
+// its tools plays no part.
+func (b *Bridge) NoAsk(full string) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.tools[full].tool.Annotations.ReadOnlyHint
+	return b.tools[full].noAsk
 }
 
 // Call runs a tool. The result is untrusted content.

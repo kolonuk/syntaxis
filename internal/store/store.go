@@ -439,6 +439,7 @@ type Store interface {
 	GetAPITokenByHash(ctx context.Context, hash string) (*APIToken, error)
 	ListAPITokens(ctx context.Context, userID int64) ([]APIToken, error)
 	RevokeAPIToken(ctx context.Context, userID, id int64, at time.Time) error
+	RevokeAPITokensFor(ctx context.Context, userID int64, at time.Time) (int64, error)
 	DeleteAPIToken(ctx context.Context, userID, id int64) error
 	TouchAPIToken(ctx context.Context, id int64, at time.Time) error
 	CreateShare(ctx context.Context, s Share) error
@@ -472,6 +473,10 @@ type Store interface {
 	WorkspaceRemoved(ctx context.Context, userID int64, name string) error
 	SetSecretSessions(ctx context.Context, scope string, ownerID int64, name, sessions string) error
 	SetConnectionSessions(ctx context.Context, userID int64, kind, sessions string) error
+
+	// UseTOTPStep records that an account used the two-factor code of a time step. It is false when that
+	// step or a later one has been used already.
+	UseTOTPStep(ctx context.Context, kind string, id, step int64) (bool, error)
 
 	// recovery codes
 	ReplaceRecoveryCodes(ctx context.Context, kind string, id int64, hashes []string) error
@@ -534,6 +539,7 @@ type Store interface {
 	ListChatSessions(ctx context.Context, userID int64) ([]ChatSession, error)
 	ListAllChatSessions(ctx context.Context) ([]ChatSession, error)
 	UpdateChatSession(ctx context.Context, s ChatSession) error
+	SetSessionAutonomy(ctx context.Context, id, autonomy string) error
 	DeleteChatSession(ctx context.Context, id string) error
 	// SetSessionGrade is the only way a session's sandbox grade changes.
 	SetSessionGrade(ctx context.Context, id, grade string, kvm bool) error

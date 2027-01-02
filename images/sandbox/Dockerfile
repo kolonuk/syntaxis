@@ -22,7 +22,7 @@ COPY --from=golang /usr/local/go /usr/local/go
 COPY --chmod=755 syntaxis-git-credential /usr/local/bin/syntaxis-git-credential
 COPY gitconfig /etc/gitconfig
 # building container images without a daemon or any privilege: see docs/configuration.md, Building images in a session
-COPY containers.conf storage.conf /etc/containers/
+COPY containers.conf storage.conf apt-in-build.conf /etc/containers/
 COPY --chmod=755 syntaxis-build /usr/local/bin/syntaxis-build
 RUN groupadd --gid 10001 dev && useradd --uid 10001 --gid 10001 --home-dir /home/dev --shell /bin/bash dev \
     && mkdir -p /workspace && chown 10001:10001 /workspace

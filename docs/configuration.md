@@ -43,8 +43,8 @@ Write-only values such as the mail password are stored encrypted as instance sec
 | `SYNTAXIS_SANDBOX_MAX_AGE_DAYS` | `7` | Destroy unused sandbox containers after this many days |
 | `SYNTAXIS_CPU_MINUTES_DAILY` | `240` | Core-minutes of CPU a user's sandboxes may use per day. `0` is unlimited. See [troubleshooting](pitfalls.md#resource-limits) |
 | `SYNTAXIS_WORKSPACE_RETENTION_DAYS` | `30` | Delete a session's files after this many days unused. `0` keeps it |
-| `SYNTAXIS_PROXY_AUTH_ENABLED` | `false` | Trusted reverse-proxy header authentication |
-| `SYNTAXIS_PROXY_AUTH_HEADER` / `_TRUSTED` | `X-Forwarded-User` / – | Header name, and the only proxy addresses or CIDRs whose headers are trusted |
+| `SYNTAXIS_PROXY_AUTH_ENABLED` | `false` | Not in use yet: signing in by a header from the proxy |
+| `SYNTAXIS_PROXY_AUTH_HEADER` / `_TRUSTED` | `X-Forwarded-User` / – | Header name (not in use yet), and every proxy between your users and Syntaxis (addresses or CIDRs). `_TRUSTED` is what makes the client address in `X-Forwarded-For` count |
 | `SYNTAXIS_BOOTSTRAP_ADMIN_EMAIL` / `_PASSWORD` | – | Create the first admin on first boot. Prefer `syntaxis admin create`, and remove these after use |
 | `SYNTAXIS_BOOTSTRAP_ADMIN_ALLOW_SHORT_PASSWORD` | `false` | Allow a password of 6 or more characters instead of 12 for the first admin created from the environment. Common passwords and the user's name are still refused, 2FA is still mandatory, and it affects only that account creation |
 | `SYNTAXIS_BOOTSTRAP_PROVIDER_URL` | – | Add a model provider at this address if the instance has none. Related: `_NAME` (default `local-llm`), `_KIND` (`ollama` (default), `llamacpp`, `litellm`, `openai`), `_CONCURRENCY` (default 1), `_ENABLE_MODELS` (`all` enables every discovered chat model, a comma-separated list enables those names, empty leaves them off). Discovery retries while the model server starts. An instance that already has a provider is never changed |
@@ -140,8 +140,10 @@ syntaxis-build -t localhost/app:1 /workspace/app        # takes the arguments of
 buildah push localhost/app:1 oci-archive:/workspace/app.tar
 ```
 
-- Newer gVisor releases refuse what a build needs (release 20261231 does, 20261109 does not). `syntaxis-build` then stops and says so; build the image outside the sandbox, for example in CI. `runsc --version` on the host shows the release.
-- The default sandbox image has `buildah` and `crun`, and `syntaxis-build` runs the build with the settings that work under gVisor. A custom sandbox image needs the same two packages and the files in `images/sandbox` (`containers.conf`, `storage.conf`, `syntaxis-build`). They add about 110 MB to the image.
+- Building counts against the session's own limits: processor, memory, workspace size and network rules.
+- A build has one user. A `RUN` step after a `USER` step fails with "Invalid argument"; put `USER` after the last `RUN`. File owners from a base image are not kept.
+- It works in gVisor sandboxes only, not in the Docker grade, and it builds images but does not run them as containers.
+- The default sandbox image has `buildah` and `crun`, and `syntaxis-build` runs the build with the settings that work under gVisor. A custom sandbox image needs the same two packages and the files in `images/sandbox` (`containers.conf`, `storage.conf`, `apt-in-build.conf`, `syntaxis-build`). They add about 110 MB to the image.
 - `RUN` steps run for real, in a user namespace with a single user, so the build runs as the sandbox user and files in a base image owned by other users are kept as that user.
 - The layers are kept in `/workspace/.containers`, with a full copy of each layer. They count against the workspace size limit. Delete the folder to reclaim the space.
 - A base image is pulled from its registry through the sandbox network, so the egress mode must allow the registry (the default `open` mode does). Registries may limit anonymous pulls.

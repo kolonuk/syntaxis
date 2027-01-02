@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import { useState, type FormEvent } from "react";
-import { del, errText, get, post } from "../lib/api";
+import { del, errText, get, post, put } from "../lib/api";
 import {
   Badge,
   Banner,
@@ -11,6 +11,7 @@ import {
   Modal,
   Skeleton,
   Tabs,
+  Toggle,
   useToast,
 } from "../ui/ui";
 import { DOCS, useLoad } from "./shared";
@@ -52,6 +53,10 @@ interface McpApproved {
   /** Variables that used a shared credential before each user had their own. */
   shared_before?: string[];
   approved_by: string;
+  /** What the server offered when it last ran, and what it says about itself. */
+  tools?: { name: string; says_read_only: boolean }[];
+  /** Tools that run without asking the user. */
+  no_ask?: string[];
 }
 interface Suggestions {
   user_credentials: string[];
@@ -68,6 +73,51 @@ const credName = /^[A-Za-z_][A-Za-z0-9_]*$/;
 /** What an environment variable takes, in words: always the running user's own credential. */
 export function describeMapping(v: string): string {
   return `each user's own ${v.replace(/^user:/, "")}`;
+}
+
+/** Which of a server's tools run without asking the user. Every tool asks until an admin says otherwise. */
+function ToolPermissions({ server, reload }: { server: McpApproved; reload: () => void }) {
+  const toast = useToast();
+  const tools = server.tools ?? [];
+  const noAsk = server.no_ask ?? [];
+  if (tools.length === 0)
+    return (
+      <p className="muted">
+        Every tool asks the user first. Its tools are listed here after it has run once.
+      </p>
+    );
+  return (
+    <details>
+      <summary>
+        Tools ({tools.length}):{" "}
+        {noAsk.length === 0 ? "all ask the user first" : `${noAsk.length} run without asking`}
+      </summary>
+      <p className="muted">
+        Let a tool run without asking only if you have checked that it changes nothing. What a
+        server says about its own tools is not proof.
+      </p>
+      {tools.map((t) => (
+        <div key={t.name} className="row">
+          <Toggle
+            label={`${t.name} runs without asking`}
+            checked={noAsk.includes(t.name)}
+            onChange={async (on) => {
+              try {
+                await put("/mcp/approved/no-ask", {
+                  name: server.name,
+                  tools: on ? [...noAsk, t.name] : noAsk.filter((x) => x !== t.name),
+                });
+              } catch (x) {
+                toast(errText(x), "error");
+              }
+              reload();
+            }}
+          />
+          {t.says_read_only && <span className="muted">says it only reads</span>}
+        </div>
+      ))}
+    </details>
+  );
 }
 
 /**
@@ -210,7 +260,8 @@ export function McpTab() {
           a database, search documentation. Each one is a third-party program, so nothing runs until
           you approve it. An approved server starts, in its own gVisor sandbox, only when a session
           uses it, and only with the credentials of the user who runs it. You never give a server a
-          credential of your own. Anything it asks to change still asks the user first.
+          credential of your own. Its tools ask the user before they run, except those you allow
+          below.
         </p>
         <ol>
           <li>
@@ -320,6 +371,7 @@ export function McpTab() {
                       {[...new Set(Object.values(a.env_secrets).map(describeMapping))].join(", ")}
                     </span>
                   )}
+                  <ToolPermissions server={a} reload={approved.reload} />
                 </span>
                 <Button
                   variant="danger"

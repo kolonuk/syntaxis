@@ -437,6 +437,20 @@ func (s *SQLite) UpdateUserPolicy(ctx context.Context, u User) error {
 
 // ---- recovery codes ----
 
+// UseTOTPStep records a used two-factor time step; only a later one than the last is accepted.
+func (s *SQLite) UseTOTPStep(ctx context.Context, kind string, id, step int64) (bool, error) {
+	t, err := table(kind)
+	if err != nil {
+		return false, err
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE `+t+` SET totp_last=? WHERE id=? AND totp_last<?`, step, id, step)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
 // ReplaceRecoveryCodes deletes old codes and stores new hashes.
 func (s *SQLite) ReplaceRecoveryCodes(ctx context.Context, kind string, id int64, hashes []string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -990,10 +1004,17 @@ func (s *SQLite) ListAllChatSessions(ctx context.Context) ([]ChatSession, error)
 	return s.listSessions(ctx, ``)
 }
 
-// UpdateChatSession updates mutable fields.
+// UpdateChatSession updates mutable fields. Like the grade, the autonomy level is not one of them: it is
+// set on its own, so a run that saves its state cannot undo a change the user has just made.
 func (s *SQLite) UpdateChatSession(ctx context.Context, c ChatSession) error {
-	res, err := s.db.ExecContext(ctx, `UPDATE chat_sessions SET title=?,provider_id=?,model=?,autonomy=?,state=?,sandbox_id=?,updated_at=?,tokens_in=?,tokens_out=?,plan_state=?,plan_text=? WHERE id=? AND deleted=0`,
-		c.Title, c.ProviderID, c.Model, c.Autonomy, c.State, c.SandboxID, ts(c.UpdatedAt), c.TokensIn, c.TokensOut, c.PlanState, c.PlanText, c.ID)
+	res, err := s.db.ExecContext(ctx, `UPDATE chat_sessions SET title=?,provider_id=?,model=?,state=?,sandbox_id=?,updated_at=?,tokens_in=?,tokens_out=?,plan_state=?,plan_text=? WHERE id=? AND deleted=0`,
+		c.Title, c.ProviderID, c.Model, c.State, c.SandboxID, ts(c.UpdatedAt), c.TokensIn, c.TokensOut, c.PlanState, c.PlanText, c.ID)
+	return affected(res, err)
+}
+
+// SetSessionAutonomy sets how much a session's agent may do without asking.
+func (s *SQLite) SetSessionAutonomy(ctx context.Context, id, autonomy string) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE chat_sessions SET autonomy=? WHERE id=? AND deleted=0`, autonomy, id)
 	return affected(res, err)
 }
 
@@ -1784,6 +1805,15 @@ func (s *SQLite) ListAPITokens(ctx context.Context, userID int64) ([]APIToken, e
 func (s *SQLite) RevokeAPIToken(ctx context.Context, userID, id int64, at time.Time) error {
 	res, err := s.db.ExecContext(ctx, `UPDATE api_tokens SET revoked_at=? WHERE id=? AND user_id=? AND revoked_at=0`, ts(at), id, userID)
 	return affected(res, err)
+}
+
+// RevokeAPITokensFor revokes every token of a user that is still valid and returns how many.
+func (s *SQLite) RevokeAPITokensFor(ctx context.Context, userID int64, at time.Time) (int64, error) {
+	res, err := s.db.ExecContext(ctx, `UPDATE api_tokens SET revoked_at=? WHERE user_id=? AND revoked_at=0`, ts(at), userID)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }
 
 // DeleteAPIToken removes one of the user's tokens from the list altogether, whether or not it was

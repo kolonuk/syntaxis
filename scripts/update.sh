@@ -11,11 +11,13 @@
 #   sudo sh scripts/update.sh --edge            # same as --stream edge
 #   sudo sh scripts/update.sh --auto            # quiet when already up to date; never goes backwards (the timer)
 #   sudo sh scripts/update.sh --dry-run ...     # say what would be done, change nothing
+#   sudo sh scripts/update.sh --release v0.3.0 --allow-unsigned   # go to a release from before v0.3.1
 #
 # Release streams (recorded as SYNTAXIS_CHANNEL in .env, and kept by later updates): "stable" runs
 # the newest published release that is not a pre-release; "preview" runs the newest published
 # release of any kind; "edge" builds the main branch from this checkout. Steps: back up the
-# database, keep the running image for rollback, pull or build the new version, restart, and wait
+# database, keep the running image for rollback, pull the new version and check its signature (or
+# build it), restart, and wait
 # for the health endpoint to report the new version. If that fails, the previous image, checkout
 # and database backup are restored.
 #
@@ -24,7 +26,7 @@
 {
 set -eu
 cd "$(dirname "$0")/.."
-CHANNEL=keep VERSION="" STREAM="" AUTO=0 DRY=0
+CHANNEL=keep VERSION="" STREAM="" AUTO=0 DRY=0 UNSIGNED=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --release) CHANNEL=release; case "${2:-}" in ''|--*) shift ;; *) VERSION="$2"; shift 2 ;; esac ;;
@@ -39,7 +41,8 @@ while [ $# -gt 0 ]; do
     --version) VERSION="$2"; shift 2 ;;
     --auto) AUTO=1; shift ;;
     --dry-run) DRY=1; shift ;;
-    -h|--help) sed -n '3,19p' "$0"; exit 0 ;;
+    --allow-unsigned) UNSIGNED=1; shift ;;
+    -h|--help) sed -n '3,21p' "$0"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
@@ -190,6 +193,10 @@ else
   setenv SYNTAXIS_CHANNEL "$STREAM"
   docker compose pull -q
   docker pull -q "ghcr.io/kolonuk/syntaxis-sandbox:$VERSION" >/dev/null
+  if [ "$UNSIGNED" = 0 ] && ! sh scripts/verify-image.sh "$VERSION" "$NEW_IMAGE" "ghcr.io/kolonuk/syntaxis-sandbox:$VERSION"; then
+    cp -p ".env.pre-update-$TS" .env
+    die "not updated: the new images are not signed by the project's release workflow, or the signature could not be checked. Nothing was restarted. Releases before v0.3.1 are not signed; to go to one, add --allow-unsigned"
+  fi
   # keep the Compose file and scripts in step with the release (best effort)
   if [ -d .git ]; then
     git fetch -q --tags origin 2>/dev/null || true

@@ -6,8 +6,7 @@ on:
   push:
     tags: ["v*"]
 permissions:
-  contents: write
-  packages: write
+  contents: read
 
 jobs:
   ci-passed:
@@ -33,17 +32,21 @@ jobs:
   images:
     needs: ci-passed
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write   # to sign the images as this workflow, with no key to keep
     steps:
-      - uses: actions/checkout@v7
-      - uses: docker/setup-qemu-action@v4
-      - uses: docker/setup-buildx-action@v4
-      - uses: docker/login-action@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - id: meta
-        uses: docker/metadata-action@v6
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ghcr.io/${{ github.repository }}
           tags: |
@@ -51,7 +54,7 @@ jobs:
             type=semver,pattern={{major}}.{{minor}}
             type=raw,value=latest
       - id: build
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           push: true
@@ -67,19 +70,34 @@ jobs:
       - name: Sandbox images, base first because the variants build on it
         run: |
           for v in sandbox sandbox-cloud sandbox-security; do
-            docker buildx build --push --platform linux/amd64 --sbom=true --provenance=true \
+            docker buildx build --metadata-file "$RUNNER_TEMP/$v.json" --push --platform linux/amd64 --sbom=true --provenance=true \
               --build-arg BASE=ghcr.io/${{ github.repository }}-sandbox:${{ github.ref_name }} \
               -t ghcr.io/${{ github.repository }}-$v:${{ github.ref_name }} images/$v
           done
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Sign the images, then check them as an install does
+        env:
+          REPO: ghcr.io/${{ github.repository }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          cosign sign --yes "$REPO@$DIGEST"
+          for v in sandbox sandbox-cloud sandbox-security; do
+            cosign sign --yes "$REPO-$v@$(jq -r '."containerimage.digest"' "$RUNNER_TEMP/$v.json")"
+          done
+          docker pull -q "$REPO:${GITHUB_REF_NAME#v}"
+          docker pull -q "$REPO-sandbox:$GITHUB_REF_NAME"
+          sh scripts/verify-image.sh "$GITHUB_REF_NAME" "$REPO:${GITHUB_REF_NAME#v}" "$REPO-sandbox:$GITHUB_REF_NAME"
   release:
     needs: images
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - run: cd web && npm ci && npm run build
@@ -89,7 +107,7 @@ jobs:
             CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags "-s -w -X github.com/kolonuk/syntaxis/internal/buildinfo.Version=${{ github.ref_name }} -X github.com/kolonuk/syntaxis/internal/buildinfo.Commit=${{ github.sha }}" -o dist/syntaxis-$os-$arch ./cmd/syntaxis
           done; done
       - name: SBOM of the source and its dependencies
-        uses: anchore/sbom-action@v0
+        uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0.24.0
         with:
           path: .
           format: spdx-json
@@ -106,7 +124,7 @@ jobs:
           if [ ! -s notes.md ]; then
             awk '/^## \[Unreleased\]/{on=1; next} /^## /{if(on) exit} on' CHANGELOG.md > notes.md
           fi
-      - uses: softprops/action-gh-release@v3
+      - uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
           files: dist/*
           body_path: notes.md

@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -321,6 +322,70 @@ type Approval struct {
 	ApprovedBy   string    `json:"approved_by"`
 	At           time.Time `json:"at"`
 	Enabled      bool      `json:"enabled"`
+	// NoAsk names the tools the admin lets run without asking the user first. What a server says about
+	// its own tools is never enough. Approving the server again, for another version say, clears it.
+	NoAsk []string `json:"no_ask,omitempty"`
+}
+
+// SeenTool is a tool a running server has offered, for the admin to decide about.
+type SeenTool struct {
+	Name     string `json:"name"`
+	ReadOnly bool   `json:"says_read_only"` // the server's own claim
+}
+
+const maxSeenTools = 200
+
+func seenKey(name string) string { return "mcp_tools:" + name }
+
+// RecordTools remembers which tools a server offers.
+func (a *Approvals) RecordTools(ctx context.Context, name string, tools []SeenTool) {
+	if len(tools) > maxSeenTools {
+		tools = tools[:maxSeenTools]
+	}
+	b, _ := json.Marshal(tools)
+	if old, _ := a.Store.GetSetting(ctx, seenKey(name), ""); old != string(b) {
+		_ = a.Store.SetSetting(ctx, seenKey(name), string(b))
+	}
+}
+
+// SeenTools lists the tools a server offered when it last ran (none before its first run).
+func (a *Approvals) SeenTools(ctx context.Context, name string) []SeenTool {
+	raw, _ := a.Store.GetSetting(ctx, seenKey(name), "[]")
+	out := []SeenTool{}
+	_ = json.Unmarshal([]byte(raw), &out)
+	return out
+}
+
+// SetNoAsk sets which of a server's tools run without asking. Only tools the server has offered count.
+func (a *Approvals) SetNoAsk(ctx context.Context, admin, name string, tools []string) error {
+	m, err := a.load(ctx)
+	if err != nil {
+		return err
+	}
+	ap, ok := m[name]
+	if !ok {
+		return store.ErrNotFound
+	}
+	seen := map[string]bool{}
+	for _, t := range a.SeenTools(ctx, name) {
+		seen[t.Name] = true
+	}
+	ap.NoAsk = nil
+	for _, t := range tools {
+		if !seen[t] {
+			return fmt.Errorf("this server has no tool named %q", t)
+		}
+		if !slices.Contains(ap.NoAsk, t) {
+			ap.NoAsk = append(ap.NoAsk, t)
+		}
+	}
+	sort.Strings(ap.NoAsk)
+	m[name] = ap
+	if err := a.save(ctx, m); err != nil {
+		return err
+	}
+	_, _ = a.Store.AppendAudit(ctx, admin, "mcp.no-ask", name, strings.Join(ap.NoAsk, ", "))
+	return nil
 }
 
 // ErrNotApprovable explains why an entry cannot be approved.
@@ -452,6 +517,7 @@ func (a *Approvals) Approve(ctx context.Context, admin string, e Entry, pkg int,
 	if err := a.save(ctx, m); err != nil {
 		return err
 	}
+	_ = a.Store.DeleteSetting(ctx, seenKey(e.Name)) // another version may offer other tools
 	_, _ = a.Store.AppendAudit(ctx, admin, "mcp.approve", e.Name, p.Ref())
 	return nil
 }
@@ -480,6 +546,7 @@ func (a *Approvals) Revoke(ctx context.Context, admin, name string) error {
 		return store.ErrNotFound
 	}
 	delete(m, name)
+	_ = a.Store.DeleteSetting(ctx, seenKey(name))
 	_, _ = a.Store.AppendAudit(ctx, admin, "mcp.revoke", name, "")
 	return a.save(ctx, m)
 }
@@ -535,6 +602,7 @@ func ContainerSpec(cfg sandbox.Config, ap Approval, secretValues map[string]stri
 		}
 	}
 	s.Mounts = keep
+	s.SecurityOpt = []string{"no-new-privileges:true"} // it builds no images, so Docker's own filter stays
 	s.Name = "syntaxis-mcp-" + sanitize(ap.Name)
 	s.Labels["io.syntaxis.mcp"] = ap.Name
 	return s, sandbox.Validate(s, owner.UserID)

@@ -137,6 +137,7 @@ func (a *App) AdminHandler() http.Handler {
 			r.Post("/mcp/approve", a.adminMCPApprove)
 			r.Get("/mcp/approved", a.adminMCPApproved)
 			r.Delete("/mcp/approved", a.adminMCPRevoke)
+			r.Put("/mcp/approved/no-ask", a.adminMCPNoAsk)
 			r.Get("/mcp/requests", a.adminMCPRequests)
 			r.Delete("/mcp/requests/{id}", a.adminMCPRequestDismiss)
 			r.Delete("/mcp/shared-notice", a.adminMCPSharedNoticeDismiss)

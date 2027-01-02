@@ -210,7 +210,24 @@ func (a *App) handleForgot(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &b) {
 		return
 	}
-	_ = a.Auth.RequestReset(r.Context(), b.Email) // errors are not revealed
+	b.Email = strings.TrimSpace(b.Email)
+	// the answer is the same, and takes as long, whether or not the account exists or the limit is
+	// reached: looking it up and sending the email happen afterwards
+	if a.Auth.AllowReset(r.Context(), b.Email, clientIP(r, a.Cfg.ProxyAuth.Trusted)) {
+		select {
+		case a.resets <- struct{}{}:
+			go func() { //nolint:gosec // outlives the request on purpose
+				defer func() { <-a.resets }()
+				ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+				defer cancel()
+				if err := a.Auth.RequestReset(ctx, b.Email); err != nil {
+					a.Log.Warn("a password reset email could not be sent", "err", err)
+				}
+			}()
+		default:
+			a.Log.Warn("too many password reset emails are being sent; one was dropped")
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]string{"message": "If that account exists, an email with a reset link has been sent."})
 }
 
@@ -630,6 +647,13 @@ func (a *App) handleSessionPatch(w http.ResponseWriter, r *http.Request) {
 		if !agent.ValidAutonomy(agent.Autonomy(*b.Autonomy)) {
 			writeErr(w, 400, "invalid autonomy level")
 			return
+		}
+		if err := a.Store.SetSessionAutonomy(r.Context(), s.ID, *b.Autonomy); err != nil {
+			writeErr(w, 500, "could not update")
+			return
+		}
+		if s.Autonomy != *b.Autonomy {
+			_, _ = a.Store.AppendAudit(r.Context(), "user:"+itoa(s.UserID), "session.autonomy", "session:"+s.ID, s.Autonomy+" to "+*b.Autonomy)
 		}
 		s.Autonomy = *b.Autonomy
 	}

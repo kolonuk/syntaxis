@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/kolonuk/syntaxis/internal/mail"
@@ -61,15 +60,12 @@ type Service struct {
 	Issuer   string
 	Rotation PolicyFunc
 	Now      func() time.Time
-
-	mu          sync.Mutex
-	lastCounter map[string]int64 // TOTP replay protection (per account)
 }
 
 // NewService builds a Service with defaults.
 func NewService(st store.Store, v *vault.Vault, m mail.Mailer, baseURL string) *Service {
 	return &Service{Store: st, Vault: v, Mail: m, BaseURL: strings.TrimRight(baseURL, "/"), Issuer: "Syntaxis",
-		Rotation: func(context.Context) int { return 30 }, Now: time.Now, lastCounter: map[string]int64{}}
+		Rotation: func(context.Context) int { return 30 }, Now: time.Now}
 }
 
 func (s *Service) now() time.Time { return s.Now().UTC() }
@@ -228,6 +224,22 @@ func (s *Service) sendToken(ctx context.Context, userID int64, email, name, kind
 	return link, s.Mail.Send(ctx, mail.Message{To: email, Subject: subject, Body: body})
 }
 
+// How often a reset link may be asked for.
+var (
+	resetPerAddress = store.AttemptRule{Max: 10, Window: 15 * time.Minute, Lockout: 15 * time.Minute}
+	resetPerAccount = store.AttemptRule{Max: 3, Window: time.Hour, Lockout: time.Hour}
+)
+
+// AllowReset counts a request for a reset link against the address it came from and the account it
+// names, whether or not that account exists. The newest link already sent goes on working.
+func (s *Service) AllowReset(ctx context.Context, email, ip string) bool {
+	if ok, _, err := s.Store.ReserveAttempt(ctx, resetPerAddress, s.now(), "reset:"+attemptKeyIP(ip)); err != nil || !ok {
+		return false
+	}
+	ok, _, err := s.Store.ReserveAttempt(ctx, resetPerAccount, s.now(), "reset:"+attemptKeyAccount(store.KindUser, strings.TrimSpace(email)))
+	return err == nil && ok
+}
+
 // RequestReset starts a password reset. It always returns nil so callers can
 // give one generic response regardless of whether the account exists.
 func (s *Service) RequestReset(ctx context.Context, email string) error {
@@ -277,6 +289,7 @@ func (s *Service) CompleteToken(ctx context.Context, kind, token, newPassword st
 		return nil, err
 	}
 	_ = s.Store.DeleteAuthSessionsFor(ctx, acctKind, u.ID)
+	s.revokeTokens(ctx, acctKind, u.ID) // whoever had the old password may have made one
 	_ = s.Store.ClearAttempt(ctx, attemptKeyAccount(acctKind, u.Email))
 	_, _ = s.Store.AppendAudit(ctx, fmt.Sprintf("%s:%d", acctKind, u.ID), "password."+kind, fmt.Sprintf("%s:%d", acctKind, u.ID), "")
 	return u, nil
@@ -447,7 +460,7 @@ func (s *Service) checkSecondFactor(ctx context.Context, a *store.Account, code 
 	if code == "" {
 		return false
 	}
-	if s.verifyTOTP(a, code) {
+	if s.verifyTOTP(ctx, a, code) {
 		return true
 	}
 	ok, err := s.Store.UseRecoveryCode(ctx, a.Kind, a.ID, HashRecoveryCode(code))
@@ -460,7 +473,7 @@ func (s *Service) checkSecondFactor(ctx context.Context, a *store.Account, code 
 
 func (s *Service) totpAAD(kind string, id int64) string { return vault.AADTOTP(kind, id) }
 
-func (s *Service) verifyTOTP(a *store.Account, code string) bool {
+func (s *Service) verifyTOTP(ctx context.Context, a *store.Account, code string) bool {
 	if len(a.TOTPSecret) == 0 || len(code) != 6 {
 		return false
 	}
@@ -468,22 +481,23 @@ func (s *Service) verifyTOTP(a *store.Account, code string) bool {
 	if err != nil {
 		return false
 	}
+	// a clock may be one step off either way; which step the code belongs to is what counts as used
 	now := s.now()
-	ok, err := totp.ValidateCustom(code, string(secret), now, totp.ValidateOpts{Period: 30, Skew: 1, Digits: otp.DigitsSix, Algorithm: otp.AlgorithmSHA1})
-	if err != nil || !ok {
-		return false
+	for _, off := range []int64{0, -1, 1} {
+		step := now.Unix()/totpPeriod + off
+		want, err := totp.GenerateCodeCustom(string(secret), time.Unix(step*totpPeriod, 0), totp.ValidateOpts{Period: totpPeriod, Digits: otp.DigitsSix, Algorithm: otp.AlgorithmSHA1})
+		if err != nil {
+			return false
+		}
+		if EqualConstTime(want, code) {
+			ok, err := s.Store.UseTOTPStep(ctx, a.Kind, a.ID, step)
+			return ok && err == nil
+		}
 	}
-	// replay protection: a counter may be used once
-	counter := now.Unix() / 30
-	key := fmt.Sprintf("%s:%d", a.Kind, a.ID)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.lastCounter[key] >= counter {
-		return false
-	}
-	s.lastCounter[key] = counter
-	return true
+	return false
 }
+
+const totpPeriod = 30 // seconds a code is shown for
 
 // ---- session validation ----
 
@@ -520,9 +534,21 @@ func (s *Service) Logout(ctx context.Context, sessionToken string) error {
 	return s.Store.DeleteAuthSession(ctx, HashToken(sessionToken))
 }
 
-// LogoutEverywhere revokes all sessions of an account.
+// revokeTokens ends a user's API tokens: they act for the account without its password, so what locks
+// someone out of the account must lock them out too. Admins have none.
+func (s *Service) revokeTokens(ctx context.Context, kind string, id int64) {
+	if kind != store.KindUser {
+		return
+	}
+	if n, err := s.Store.RevokeAPITokensFor(ctx, id, s.now()); err == nil && n > 0 {
+		_, _ = s.Store.AppendAudit(ctx, fmt.Sprintf("%s:%d", kind, id), "token.revoke-all", fmt.Sprintf("%s:%d", kind, id), fmt.Sprintf("%d token(s)", n))
+	}
+}
+
+// LogoutEverywhere revokes all sessions and API tokens of an account.
 func (s *Service) LogoutEverywhere(ctx context.Context, kind string, id int64) error {
 	_, _ = s.Store.AppendAudit(ctx, fmt.Sprintf("%s:%d", kind, id), "logout.everywhere", fmt.Sprintf("%s:%d", kind, id), "")
+	s.revokeTokens(ctx, kind, id)
 	return s.Store.DeleteAuthSessionsFor(ctx, kind, id)
 }
 
@@ -538,8 +564,8 @@ func (s *Service) Rotate(ctx context.Context, p *Principal, ip string) (token, c
 // ---- password change ----
 
 // ChangePassword changes a password after verifying the current one, then
-// revokes all other sessions.
-func (s *Service) ChangePassword(ctx context.Context, p *Principal, current, next string) error {
+// revokes all other sessions and, unless keepTokens is set, the user's API tokens.
+func (s *Service) ChangePassword(ctx context.Context, p *Principal, current, next string, keepTokens bool) error {
 	a := p.Account
 	if !VerifyPassword(current, a.PasswordHash) {
 		return ErrInvalidCredentials
@@ -559,6 +585,9 @@ func (s *Service) ChangePassword(ctx context.Context, p *Principal, current, nex
 		return err
 	}
 	_ = s.Store.DeleteAuthSessionsFor(ctx, a.Kind, a.ID)
+	if !keepTokens {
+		s.revokeTokens(ctx, a.Kind, a.ID)
+	}
 	_, _ = s.Store.AppendAudit(ctx, fmt.Sprintf("%s:%d", a.Kind, a.ID), "password.change", fmt.Sprintf("%s:%d", a.Kind, a.ID), "")
 	return nil
 }
@@ -598,7 +627,7 @@ func (s *Service) ConfirmTOTP(ctx context.Context, p *Principal, code string) ([
 	if a.TOTPEnabled || len(a.TOTPSecret) == 0 {
 		return nil, errors.New("no pending 2FA setup")
 	}
-	if !s.verifyTOTP(a, strings.TrimSpace(code)) {
+	if !s.verifyTOTP(ctx, a, strings.TrimSpace(code)) {
 		return nil, ErrInvalidCode
 	}
 	codes, hashes, err := NewRecoveryCodes(10)

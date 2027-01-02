@@ -4,6 +4,25 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+## [0.3.1] - 2027-01-02
+
+### After updating
+- **MCP tools ask the user first again.** A tool that calls itself read-only no longer runs without asking. Choose which may under Models & tools → MCP servers; a server's tools are listed there after it has run once.
+- **If you use a reverse proxy**, `SYNTAXIS_PROXY_TRUSTED` must name every proxy between your users and Syntaxis. See [reverse proxy and HTTPS](docs/pitfalls.md#reverse-proxy-and-https).
+
+### Security
+- **A client can no longer make up its address.** `X-Forwarded-For` is read from the end your proxies write, so a made-up entry does not get round the sign-in limit or lock out someone else.
+- **A two-factor code works once.** It could be used again in the next 30 seconds, and after a restart.
+- **API tokens are revoked** by a password reset, by "Sign out everywhere", and by changing the password unless you choose to keep them.
+- **"Forgot password" is limited** to 3 emails an hour for an account and 10 requests in 15 minutes from an address, and its answer takes the same time whether or not the account exists.
+- **Everything a tool returns is marked as data for the model**, files and command output included, and text inside can no longer end the marked block.
+- **Changing a session's autonomy level applies to the agent's next action**, not to its next run.
+- **Shared links stop working when their owner's account is disabled.**
+- **Release images are signed, and checked before they are started.** The installer (`--version`) and the updater refuse an image the project's release workflow did not sign. Going to a release before 0.3.1 needs `--allow-unsigned`. The build steps of a release are pinned to exact commits.
+
+### Fixed
+- **Building images in a session works with newer gVisor releases.** gVisor sandboxes get a system call filter of their own: Docker's default plus the eight calls a build needs. Docker-grade sandboxes keep Docker's default. Images that use `apt-get` build too.
+
 ## [0.3.0] - 2027-01-02
 
 A security release. Update soon, and read "After updating".

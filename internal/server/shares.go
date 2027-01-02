@@ -141,6 +141,11 @@ func (a *App) handleShared(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "this link does not exist or has expired")
 		return
 	}
+	// a link speaks for its owner: it ends with their account
+	if owner, err := a.Store.GetAccount(r.Context(), store.KindUser, sh.UserID); err != nil || owner.Disabled {
+		writeErr(w, http.StatusNotFound, "this link does not exist or has expired")
+		return
+	}
 	_ = a.Store.RecordShareView(r.Context(), sh.ID, a.Now())
 	_, red, _ := a.Secrets.Snapshot(r.Context(), s.UserID)
 	redact := func(t string) string {

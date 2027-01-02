@@ -323,8 +323,7 @@ func (a *App) adminGradeGrant(w http.ResponseWriter, r *http.Request) {
 	// a raised session starts at "ask before risky actions": a fully autonomous one is brought down
 	// (the user can raise it again, knowing what the session has)
 	if cur, err := a.Store.GetChatSession(ctx, s.ID); err == nil && cur.Autonomy == string(agent.Full) {
-		cur.Autonomy = string(agent.Workspace)
-		_ = a.Store.UpdateChatSession(ctx, *cur)
+		_ = a.Store.SetSessionAutonomy(ctx, cur.ID, string(agent.Workspace))
 	}
 	req.State, req.GrantedGrade, req.GrantedKVM, req.Note, req.DecidedBy, req.DecidedAt = "granted", grade, kvm, note, a.actor(r), a.Now().UTC()
 	_ = a.Store.UpdateGradeRequest(ctx, *req)

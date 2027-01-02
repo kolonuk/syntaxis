@@ -4,6 +4,7 @@ package sandbox
 
 import (
 	"errors"
+	"github.com/kolonuk/syntaxis/internal/seccomp"
 	"strings"
 	"testing"
 )
@@ -19,7 +20,7 @@ func TestBuildSpecIsolationProperties(t *testing.T) {
 		"read-only rootfs":        s.ReadOnlyRootFS,
 		"cap_drop ALL":            len(s.CapDrop) == 1 && s.CapDrop[0] == "ALL",
 		"no cap_add":              len(s.CapAdd) == 0,
-		"no-new-privileges":       len(s.SecurityOpt) == 1 && s.SecurityOpt[0] == "no-new-privileges:true",
+		"no-new-privileges":       len(s.SecurityOpt) == 2 && s.SecurityOpt[0] == "no-new-privileges:true" && s.SecurityOpt[1] == seccomp.Option,
 		"non-root user":           s.User == "10001:10001",
 		"pids limit":              s.PidsLimit > 0,
 		"memory limit":            s.MemoryBytes > 0,
@@ -261,6 +262,7 @@ func TestValidateRejectsEachDockerGradeViolation(t *testing.T) {
 		"writable rootfs":     func(s *Spec) { s.ReadOnlyRootFS = false },
 		"cap_add":             func(s *Spec) { s.CapAdd = []string{"SYS_ADMIN"} },
 		"keep caps":           func(s *Spec) { s.CapDrop = nil },
+		"gVisor's seccomp":    func(s *Spec) { s.SecurityOpt = []string{"no-new-privileges:true", seccomp.Option} },
 		"seccomp off":         func(s *Spec) { s.SecurityOpt = []string{"no-new-privileges:true", "seccomp=unconfined"} },
 		"apparmor off":        func(s *Spec) { s.SecurityOpt = []string{"no-new-privileges:true", "apparmor=unconfined"} },
 		"root user":           func(s *Spec) { s.User = "0:0" },

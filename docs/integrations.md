@@ -51,7 +51,7 @@ Limits: 20 automations per user, 48 runs per automation per day, one run at a ti
 - Any user can find a server that is not approved yet: **Settings → Tools → Find more tools** searches the public catalogue, and **Request** sends the admin a request with an optional reason. A request changes nothing until an admin approves the server, which clears it. Withdraw your own requests from the same screen.
 - Each server runs in its own gVisor container with no workspace, no host access and only that user's credentials.
 - Only servers that run as a local program are supported. A server marked "hosted only" is run by its publisher on its own infrastructure (the official GitLab and Cloudflare servers are examples). Syntaxis does not connect to those, so that nothing the agent sends goes to a third party's server. Choose a server that publishes a package, or connect the service under **Settings → Connections**.
-- Server output is treated as untrusted, and tools that are not read-only ask the user first.
+- Server output is treated as untrusted. Every tool asks the user first unless an admin has let that tool run without asking; what a server says about its own tools does not count. Approving another version clears those choices.
 
 ### Adding a server (admin)
 

@@ -9,7 +9,6 @@ Rules for contributors: no environment-specific values in the repo (use `example
 ## 1. Fixes and verification
 
 - [ ] **Check each release end to end (Easy to Medium).** For every release: install it on a fresh host (the VM suite does this: `SYX_INSTALL_VERSION=<tag> test/vm/vm.sh suite.sh`) and update an older install to it (`SYX_UPGRADE_TO=<tag> test/vm/vm.sh upgrade-test.sh`). The last release that went through both is v0.2.4 (Debian 12; its source build passed the install suite on every distro the harness covers). Later ones have only had the install and update checks CI runs.
-- [ ] **Building images in a session on newer gVisor (Easy to Medium, needs a decision).** gVisor 20261231 applies Docker's seccomp profile inside the sandbox, which refuses user namespaces, so `syntaxis-build` cannot work. Allowing them needs a seccomp profile of our own, accepted by the Docker proxy for the gVisor grade only. Older gVisor applied no profile at all.
 - [ ] **Keep tokens out of the sandbox (Medium to Hard).** A session on a repository is still given the whole token of that git service. Let the server hold it and add it to git and API requests on the way out.
 
 ## 2. Not yet verified with the real thing

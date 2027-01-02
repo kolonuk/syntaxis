@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/kolonuk/syntaxis/internal/seccomp"
 )
 
 // Labels applied to every Syntaxis container so the reaper can find orphans.
@@ -249,6 +251,9 @@ func BuildSpecFor(c Config, o Options, userID int64, sessionID string, env map[s
 	if len(c.DNS) > 0 {
 		s.Mounts = append(s.Mounts, Mount{Volume: DNSVolume, Target: "/etc/resolv.conf", ReadOnly: true, Subpath: "resolv.conf"})
 	}
+	if grade == GradeGVisor {
+		s.SecurityOpt = append(s.SecurityOpt, seccomp.Option) // lets a session build container images
+	}
 	if o.KVM {
 		s.Devices = []string{KVMDevice}
 		if c.KVMGroup != "" {
@@ -304,8 +309,8 @@ func Validate(s Spec, ownerID int64) error {
 		if o == "no-new-privileges:true" || o == "no-new-privileges" {
 			hasNNP = true
 		}
-		if strings.HasPrefix(o, "seccomp=unconfined") || strings.HasPrefix(o, "apparmor=unconfined") {
-			errs = append(errs, "unconfined security profiles are forbidden")
+		if strings.HasPrefix(o, "apparmor=") || strings.HasPrefix(o, "seccomp=") && (o != seccomp.Option || s.Grade == GradeDocker) {
+			errs = append(errs, "security profiles other than the sandbox's own are forbidden")
 		}
 	}
 	if !hasNNP {

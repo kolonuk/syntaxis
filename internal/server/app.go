@@ -93,6 +93,7 @@ type App struct {
 	// configuration, the admin accounts) call it so Health is not stale until the next scheduled run.
 	RefreshHealth func()
 
+	resets      chan struct{} // password reset emails being sent
 	restartMu   sync.Mutex
 	restartKeys map[string]time.Time // options saved since start that need a restart to take effect
 }
@@ -104,6 +105,7 @@ func New(cfg *config.Config, st store.Store, as *auth.Service, q *quota.Service,
 	}
 	a := &App{Cfg: cfg, Store: st, Auth: as, Quota: q, Secrets: sec, Mail: m, Log: log, Health: health.NewEngine(health.DefaultThresholds()), Now: time.Now}
 	a.Runs = NewRuns()
+	a.resets = make(chan struct{}, 16)
 	a.Terms = NewTerminals()
 	a.Connections = connections.New(a.ConnectionsClient())
 	a.WatchClient = watch.NewClient()
@@ -153,15 +155,32 @@ func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 	return true
 }
 
+// clientIP is the address a request came from, for sign-in limits and the log. X-Forwarded-For counts
+// only when a trusted proxy sent the request, and is read from its end: each proxy adds the address it
+// saw, so what the last trusted proxy added is real and anything before that may have been typed by the
+// client. The first address from the end that is not a trusted proxy is the client.
 func clientIP(r *http.Request, trusted []string) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		host = r.RemoteAddr
 	}
-	// X-Forwarded-For is honoured only from explicitly trusted proxies
-	if xff := r.Header.Get("X-Forwarded-For"); xff != "" && isTrusted(host, trusted) {
-		parts := strings.Split(xff, ",")
-		return strings.TrimSpace(parts[0])
+	if !isTrusted(host, trusted) {
+		return host
+	}
+	hops := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
+	for i := len(hops) - 1; i >= 0; i-- {
+		hop := strings.TrimSpace(hops[i])
+		if h, _, err := net.SplitHostPort(hop); err == nil {
+			hop = h // some proxies add the port
+		}
+		ip, err := netip.ParseAddr(strings.Trim(hop, "[]"))
+		if err != nil {
+			break // not something a proxy writes: believe nothing from here on
+		}
+		host = ip.Unmap().WithZone("").String()
+		if !isTrusted(host, trusted) {
+			break
+		}
 	}
 	return host
 }
@@ -171,6 +190,7 @@ func isTrusted(host string, trusted []string) bool {
 	if err != nil {
 		return false
 	}
+	ip = ip.Unmap()
 	for _, t := range trusted {
 		if p, err := netip.ParsePrefix(t); err == nil && p.Contains(ip) {
 			return true
@@ -472,12 +492,14 @@ func (a *App) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 	var b struct {
 		Current string `json:"current"`
 		New     string `json:"new"`
+		// KeepTokens leaves the user's API tokens working; without it they are revoked.
+		KeepTokens bool `json:"keep_tokens"`
 	}
 	if !decode(w, r, &b) {
 		return
 	}
 	p := principal(r)
-	if err := a.Auth.ChangePassword(r.Context(), p, b.Current, b.New); err != nil {
+	if err := a.Auth.ChangePassword(r.Context(), p, b.Current, b.New, b.KeepTokens); err != nil {
 		code := http.StatusBadRequest
 		if errors.Is(err, auth.ErrInvalidCredentials) {
 			code = http.StatusUnauthorized

@@ -52,15 +52,6 @@ func TestIntegrationBuildAnImageInASandbox(t *testing.T) {
 	if r := sh("command -v syntaxis-build", 20*time.Second); r.ExitCode != 0 {
 		testenv.NotTested(t, "the sandbox image has no syntaxis-build (it is built without buildah)")
 	}
-	// a gVisor that applies Docker's seccomp profile refuses user namespaces, and with them every build:
-	// then the tool must stop at once and say so
-	if r := sh("unshare -U true", 20*time.Second); r.ExitCode != 0 {
-		r = sh("mkdir -p /workspace/app && cd /workspace/app && echo 'FROM scratch' > Dockerfile && syntaxis-build .", time.Minute)
-		if r.ExitCode != 1 || !strings.Contains(r.Stderr, "does not allow user namespaces") {
-			t.Fatalf("no clear reason: exit %d %q", r.ExitCode, r.Stderr)
-		}
-		testenv.NotTested(t, "building an image: this gVisor applies Docker's seccomp profile, which refuses user namespaces (only the message was checked)")
-	}
 	if r := sh("curl -s -m 10 -o /dev/null -w '%{http_code}' https://registry-1.docker.io/v2/", 30*time.Second); !strings.HasPrefix(strings.TrimSpace(r.Stdout), "401") {
 		testenv.NotTested(t, "the container registry is not reachable from sandboxes on this host")
 	}
@@ -81,5 +72,15 @@ syntaxis-build -t localhost/it:1 .`, 10*time.Minute)
 	r = sh(`mkdir -p /tmp/x && tar -xf /workspace/it.tar -C /tmp/x && for l in /tmp/x/blobs/sha256/*; do tar -xzOf "$l" marker 2>/dev/null; tar -xzOf "$l" hello.txt 2>/dev/null; done`, time.Minute)
 	if !strings.Contains(r.Stdout, "built-in-a-sandbox") || !strings.Contains(r.Stdout, "gvisor") || !strings.Contains(r.Stdout, "from-the-workspace") {
 		t.Fatalf("the layers do not hold the build's results: %q (%s)", r.Stdout, r.Stderr)
+	}
+	// an apt-based image, which needs the setting syntaxis-build adds
+	r = sh(`mkdir -p /workspace/deb && cd /workspace/deb &&
+printf 'FROM debian:bookworm-slim\nRUN apt-get update -qq && apt-get install -y -qq --no-install-recommends jq >/dev/null && jq --version\n' > Dockerfile &&
+syntaxis-build -t localhost/deb:1 .`, 5*time.Minute)
+	if r.ExitCode != 0 && strings.Contains(r.Stderr, "toomanyrequests") {
+		testenv.NotTested(t, "an image that uses apt: the registry refused the pull (rate limit)")
+	}
+	if r.ExitCode != 0 || !strings.Contains(r.Stdout+r.Stderr, "jq-1") {
+		t.Fatalf("apt in a build: exit %d\n%s\n%s", r.ExitCode, r.Stdout, r.Stderr)
 	}
 }

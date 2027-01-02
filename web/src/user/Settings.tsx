@@ -324,6 +324,7 @@ export function Settings({
           >
             Sign out everywhere
           </Button>
+          <p className="muted">Ends every sign-in and revokes your API tokens.</p>
           <p>
             <VersionLabel />
           </p>

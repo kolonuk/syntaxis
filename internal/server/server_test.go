@@ -353,6 +353,7 @@ func TestInviteLoginResetFlow(t *testing.T) {
 	if a["message"] != b["message"] || a["message"] == nil {
 		t.Fatalf("response reveals account existence: %v vs %v", a, b)
 	}
+	e.resetsSent() // the email is sent after the answer
 	msg, _ := e.mail.Last()
 	if msg.To != "a@example.com" {
 		t.Fatalf("reset mail %+v", msg)

@@ -18,7 +18,7 @@ Some local models call tools badly. Syntaxis recovers what it can and stops loop
 
 ## Reverse proxy and HTTPS
 
-The installer's `--https <domain>` option sets up [Caddy](https://caddyserver.com/) with automatic certificates. If you use your own proxy: turn off response buffering and compression for the LLM route (replies would arrive in one lump; **Probe** in the admin app shows when that happens), allow long timeouts (agent runs are long), pass the real client address only from your proxy (`SYNTAXIS_PROXY_TRUSTED`), and do not loosen the Content-Security-Policy. Installing the app on a phone and offline support need HTTPS.
+The installer's `--https <domain>` option sets up [Caddy](https://caddyserver.com/) with automatic certificates. If you use your own proxy: turn off response buffering and compression for the LLM route (replies would arrive in one lump; **Probe** in the admin app shows when that happens), allow long timeouts (agent runs are long), set `SYNTAXIS_PROXY_TRUSTED` to the address of every proxy between your users and Syntaxis (without it everyone seems to come from the proxy, and five wrong passwords lock everyone out for 15 minutes), and do not loosen the Content-Security-Policy. Installing the app on a phone and offline support need HTTPS.
 
 ## Email
 

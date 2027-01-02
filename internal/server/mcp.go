@@ -5,6 +5,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"sort"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/kolonuk/syntaxis/internal/agent"
 	"github.com/kolonuk/syntaxis/internal/mcp"
+	"github.com/kolonuk/syntaxis/internal/store"
 )
 
 func (a *App) mcpApprovals() *mcp.Approvals { return &mcp.Approvals{Store: a.Store, Now: a.Now} }
@@ -150,9 +152,29 @@ func (a *App) adminMCPApproved(w http.ResponseWriter, r *http.Request) {
 	}
 	out := []map[string]any{}
 	for _, ap := range l {
-		out = append(out, map[string]any{"name": ap.Name, "package": ap.Package.Ref(), "type": ap.Package.RegistryType, "env_secrets": ap.EnvSecrets, "shared_before": ap.SharedBefore, "approved_by": ap.ApprovedBy, "at": ap.At})
+		out = append(out, map[string]any{"name": ap.Name, "package": ap.Package.Ref(), "type": ap.Package.RegistryType, "env_secrets": ap.EnvSecrets, "shared_before": ap.SharedBefore, "approved_by": ap.ApprovedBy, "at": ap.At,
+			"tools": a.mcpApprovals().SeenTools(r.Context(), ap.Name), "no_ask": append([]string{}, ap.NoAsk...)})
 	}
 	writeJSON(w, 200, out)
+}
+
+// adminMCPNoAsk sets which tools of an approved server run without asking the user first.
+func (a *App) adminMCPNoAsk(w http.ResponseWriter, r *http.Request) {
+	var b struct {
+		Name  string   `json:"name"`
+		Tools []string `json:"tools"`
+	}
+	if !decode(w, r, &b) {
+		return
+	}
+	switch err := a.mcpApprovals().SetNoAsk(r.Context(), a.actor(r), b.Name, b.Tools); {
+	case errors.Is(err, store.ErrNotFound):
+		writeErr(w, http.StatusNotFound, "that server is not approved")
+	case err != nil:
+		writeErr(w, http.StatusBadRequest, err.Error())
+	default:
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	}
 }
 
 func (a *App) adminMCPRevoke(w http.ResponseWriter, r *http.Request) {
@@ -382,6 +404,9 @@ func (a *App) startMCP(ctx context.Context, userID int64, sessionID string, emit
 		if eff := a.EffectiveUser(ctx, raw); eff.EgressMode != "" {
 			mode = eff.EgressMode
 		}
+	}
+	b.Seen = func(server string, tools []mcp.SeenTool) {
+		a.mcpApprovals().RecordTools(context.Background(), server, tools)
 	}
 	b.Owner = mcp.Owner{UserID: userID, NoNetwork: mode == "none"}
 	for _, ap := range approved {

@@ -7,9 +7,10 @@
 # Needs the sandbox network (a base image is pulled from its registry).
 # the image sets TMPDIR, XDG_RUNTIME_DIR and CONTAINERS_STORAGE_CONF; the first lives on a tmpfs
 if ! unshare -U true 2>/dev/null; then
-  echo "syntaxis-build: this server's gVisor does not allow user namespaces, which building an image needs." >&2
-  echo "Build the image outside the sandbox, for example in CI." >&2
+  echo "syntaxis-build: this sandbox does not allow user namespaces, which building an image needs." >&2
+  echo "A Docker-grade sandbox never does; a gVisor one does from Syntaxis 0.3.1 on. Otherwise build the image in CI." >&2
   exit 1
 fi
 mkdir -p "$XDG_RUNTIME_DIR" /workspace/.containers
-exec buildah build --isolation oci "$@"
+# apt in the image being built is told not to change user: a build here has only one
+exec buildah build --isolation oci --volume /etc/containers/apt-in-build.conf:/etc/apt/apt.conf.d/99syntaxis-build:ro "$@"

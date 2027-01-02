@@ -12,6 +12,7 @@
 #   --admin-name NAME    their display name (default: Admin)
 #   --llm HOST_OR_CIDR   your LLM server; sandboxes are blocked from reaching it (repeatable)
 #   --version vX.Y.Z     use published, version-pinned images instead of building from source
+#   --allow-unsigned     with --version: accept a release from before v0.3.1, which are not signed
 #   --https DOMAIN       add the bundled Caddy reverse proxy with automatic certificates
 #   --auto-update        install a weekly timer that runs scripts/update.sh
 #   --no-firewall        do not install the egress firewall units (not recommended)
@@ -26,7 +27,7 @@
 # downloads.
 set -eu
 
-URL="" ADMIN_EMAIL="" ADMIN_NAME="Admin" VERSION="" HTTPS_DOMAIN="" AUTO_UPDATE=0 FIREWALL=1 UPDATE_AGENT=1 YES=0 LLM="" CHECK=0
+URL="" ADMIN_EMAIL="" ADMIN_NAME="Admin" VERSION="" HTTPS_DOMAIN="" AUTO_UPDATE=0 FIREWALL=1 UPDATE_AGENT=1 UNSIGNED=0 YES=0 LLM="" CHECK=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --url) URL="$2"; shift 2 ;;
@@ -38,9 +39,10 @@ while [ $# -gt 0 ]; do
     --auto-update) AUTO_UPDATE=1; shift ;;
     --no-firewall) FIREWALL=0; shift ;;
     --no-update-agent) UPDATE_AGENT=0; shift ;;
+    --allow-unsigned) UNSIGNED=1; shift ;;
     --yes|-y) YES=1; shift ;;
     --check) CHECK=1; shift ;;
-    -h|--help) sed -n '3,28p' "$0"; exit 0 ;;
+    -h|--help) sed -n '3,29p' "$0"; exit 0 ;;
     *) echo "unknown option: $1 (see --help)" >&2; exit 2 ;;
   esac
 done
@@ -168,6 +170,8 @@ if [ -n "$VERSION" ]; then
   setenv SYNTAXIS_SANDBOX_IMAGE "ghcr.io/kolonuk/syntaxis-sandbox:$VERSION"
   docker compose pull
   docker pull "ghcr.io/kolonuk/syntaxis-sandbox:$VERSION"
+  [ "$UNSIGNED" = 1 ] || sh scripts/verify-image.sh "$VERSION" "ghcr.io/kolonuk/syntaxis:$v" "ghcr.io/kolonuk/syntaxis-sandbox:$VERSION" ||
+    die "the images are not signed by the project's release workflow, or the signature could not be checked. Releases before v0.3.1 are not signed; to install one, add --allow-unsigned"
 else
   say "Building from source ($(git rev-parse --short HEAD 2>/dev/null || echo 'no git'))"
   setenv SYNTAXIS_IMAGE "syntaxis:local"
