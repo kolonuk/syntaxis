@@ -25,7 +25,7 @@ jobs:
         run: cd web && npm ci && npm run build
       - run: gofmt -l . | tee /dev/stderr | (! read)
       - run: go vet ./...
-      - uses: golangci/golangci-lint-action@v9
+      - uses: golangci/golangci-lint-action@v10
         with:
           version: latest
       - name: Tests (what needs something real that is not here is skipped and listed below)
@@ -34,7 +34,7 @@ jobs:
         if: failure()
         run: |
           jq -r 'select(.Action=="fail" and .Test!=null) | "\(.Package) \(.Test)"' results.json
-          jq -r 'select(.Action=="output") | .Output' results.json | grep -B2 -A14 -e '--- FAIL' -e 'DATA RACE' | head -200
+          scripts/failed-tests.sh results.json
       - name: What was not tested
         if: always()
         run: scripts/not-tested.sh results.json | tee -a "$GITHUB_STEP_SUMMARY"
@@ -80,10 +80,10 @@ jobs:
         with:
           dockerfile: images/sandbox/Dockerfile
           ignore: DL3008,DL3013   # distribution packages are unpinned on purpose: security updates come with a rebuild
-      - name: Links in the documentation
+      - name: Links in the documentation (the nftables wiki often times out for the runners)
         uses: lycheeverse/lychee-action@v2
         with:
-          args: --no-progress --max-retries 3 --timeout 30 --accept 200,403,429 README.md docs/*.md CHANGELOG.md
+          args: --no-progress --max-retries 3 --timeout 30 --accept 200,403,429 --exclude '^https://wiki\.nftables\.org' README.md docs/*.md CHANGELOG.md
           fail: true
 
   dependency-review:
@@ -208,7 +208,7 @@ jobs:
         if: failure()
         run: |
           jq -r 'select(.Action=="fail" and .Test!=null) | "\(.Package) \(.Test)"' results.json
-          jq -r 'select(.Action=="output") | .Output' results.json | grep -B2 -A12 -e '--- FAIL' | head -150
+          scripts/failed-tests.sh results.json
       - name: What was not tested
         if: always()
         run: scripts/not-tested.sh results.json | tee -a "$GITHUB_STEP_SUMMARY"

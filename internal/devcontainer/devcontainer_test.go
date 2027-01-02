@@ -78,10 +78,10 @@ func TestChooseOnlyApprovedEnvironments(t *testing.T) {
 }
 
 // Real devcontainer.json files from Microsoft's sample repositories: comments, tabs, and options
-// that are ignored.
+// that are ignored. Their setup commands change now and then, so only a part that stays is checked.
 func TestRealFilesFromGitHub(t *testing.T) {
 	testenv.Network(t, "raw.githubusercontent.com:443")
-	for repo, wantCmd := range map[string]string{"vscode-remote-try-node": "npm install", "vscode-remote-try-python": "pip3 install -r requirements.txt", "vscode-remote-try-go": ""} {
+	for repo, wantCmd := range map[string]string{"vscode-remote-try-node": "npm ", "vscode-remote-try-python": " -r requirements.txt", "vscode-remote-try-go": ""} {
 		r, err := http.Get("https://raw.githubusercontent.com/microsoft/" + repo + "/main/.devcontainer/devcontainer.json")
 		if err != nil {
 			t.Fatal(err)
@@ -92,7 +92,7 @@ func TestRealFilesFromGitHub(t *testing.T) {
 			t.Fatalf("%s: %d", repo, r.StatusCode)
 		}
 		c, err := Parse(b)
-		if err != nil || c.Image == "" || c.PostCreate != wantCmd {
+		if err != nil || c.Image == "" || !strings.Contains(c.PostCreate, wantCmd) || wantCmd == "" && c.PostCreate != "" {
 			t.Fatalf("%s: %+v %v", repo, c, err)
 		}
 	}

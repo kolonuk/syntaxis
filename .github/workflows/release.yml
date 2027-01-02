@@ -10,7 +10,28 @@ permissions:
   packages: write
 
 jobs:
+  ci-passed:
+    name: CI passed for this commit
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    steps:
+      - name: Wait for the CI run of this commit and stop unless it succeeded
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for _ in $(seq 1 90); do
+            r=$(gh run list -R "$GITHUB_REPOSITORY" --workflow CI --commit "$GITHUB_SHA" --limit 1 --json status,conclusion --jq '.[0] | "\(.status) \(.conclusion)"')
+            echo "CI: ${r:-no run yet}"
+            case "$r" in
+              "completed success") exit 0 ;;
+              completed*) echo "CI did not pass for $GITHUB_SHA"; exit 1 ;;
+            esac
+            sleep 60
+          done
+          echo "CI did not finish in time"; exit 1
   images:
+    needs: ci-passed
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

@@ -208,18 +208,20 @@ func TestIntegrationReaper(t *testing.T) {
 		return id
 	}
 	cleanup(t, m, d, sessions, 910110, 910111, 910112, 910113)
+	// the ages are far enough apart that a slow machine (each start takes a second or more) cannot
+	// move a sandbox into the next group
 	mk("it-reap-old", 910110)
-	time.Sleep(5 * time.Second)
+	time.Sleep(15 * time.Second)
 	mk("it-reap-idle", 910111)
-	time.Sleep(3 * time.Second)
-	mk("it-reap-fresh", 910112)
 	mk("it-reap-orphan", 910113)
+	time.Sleep(8 * time.Second)
+	mk("it-reap-fresh", 910112)
 	// as after a restart: only creation times are known
 	m.mu.Lock()
 	m.activity = map[string]time.Time{}
 	m.mu.Unlock()
 	known := map[string]bool{"it-reap-old": true, "it-reap-idle": true, "it-reap-fresh": true}
-	res, err := m.Reap(ctx, ReapPolicy{IdleAfter: 2 * time.Second, DestroyAfter: 7 * time.Second, Known: func(s string) bool { return known[s] }})
+	res, err := m.Reap(ctx, ReapPolicy{IdleAfter: 7 * time.Second, DestroyAfter: 20 * time.Second, Known: func(s string) bool { return known[s] }})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -42,7 +42,8 @@ test.describe("session screen", () => {
       .first()
       .click();
     const dialog = page.getByRole("dialog");
-    await expect(dialog.getByLabel("Model")).toBeVisible();
+    // by role: the section around the list is labelled "Model" too
+    await expect(dialog.getByRole("combobox", { name: "Model", exact: true })).toBeVisible();
     await dialog.getByRole("button", { name: "Create" }).click();
     await expect(page.getByLabel("Message")).toBeVisible({ timeout: 30_000 });
   }
