@@ -12,6 +12,7 @@
 package dockerproxy
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -22,9 +23,12 @@ import (
 	"net"
 	"net/http"
 	"net/http/httputil"
+	"net/netip"
 	"net/url"
 	"path"
 	"regexp"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -44,8 +48,13 @@ const (
 	DNSVolume   = "syntaxis-dns"
 )
 
-// volumeName is what Syntaxis may create, mount and remove.
-var volumeName = regexp.MustCompile(`^syntaxis-[a-z0-9][a-z0-9_.-]*$`)
+// workspaceName is a volume a sandbox may mount: a user's or a session's workspace. The resolver volume
+// is not one of them: a sandbox that could write there could plant a symbolic link, which Docker would
+// follow on the host when it mounts the resolver file into the next sandbox.
+var workspaceName = regexp.MustCompile(`^syntaxis-ws-[a-z0-9][a-z0-9_.-]*$`)
+
+// ownVolume says whether a volume is one Syntaxis may create and remove.
+func ownVolume(name string) bool { return name == DNSVolume || workspaceName.MatchString(name) }
 
 // Config configures the proxy.
 type Config struct {
@@ -309,7 +318,7 @@ func checkVolumeCreate(_ *Proxy, _ *http.Request, _ []string, body []byte) ([]by
 	if err := decodeStrict(body, &b); err != nil {
 		return nil, err
 	}
-	if !volumeName.MatchString(b.Name) {
+	if !ownVolume(b.Name) {
 		return nil, fmt.Errorf("volume name %q is not a Syntaxis volume", b.Name)
 	}
 	if (b.Driver != "" && b.Driver != "local") || len(b.DriverOpts) > 0 || b.ClusterVolumeSpec != nil {
@@ -320,7 +329,7 @@ func checkVolumeCreate(_ *Proxy, _ *http.Request, _ []string, body []byte) ([]by
 }
 
 func checkVolumeName(_ *Proxy, _ *http.Request, m []string, _ []byte) ([]byte, error) {
-	if !volumeName.MatchString(m[1]) {
+	if !ownVolume(m[1]) {
 		return nil, fmt.Errorf("volume %q is not a Syntaxis volume", m[1])
 	}
 	return nil, nil
@@ -407,9 +416,11 @@ func checkStart(p *Proxy, r *http.Request, m []string, _ []byte) ([]byte, error)
 	return nil, errors.New("only gVisor sandboxes may be started")
 }
 
-// checkArchive allows copying files only into a stopped helper whose only mount is the
-// resolver configuration volume.
-func checkArchive(p *Proxy, r *http.Request, m []string, _ []byte) ([]byte, error) {
+// checkArchive allows copying one thing only: the resolver configuration, into a stopped helper whose
+// only mount is the resolver volume. The archive is read here and a new one is made from what it says,
+// so nothing else in it (a symbolic link above all, which Docker would follow on the host when the file
+// is mounted into a sandbox) ever reaches the daemon.
+func checkArchive(p *Proxy, r *http.Request, m []string, body []byte) ([]byte, error) {
 	c, err := p.inspect(r.Context(), m[1])
 	if err != nil {
 		return nil, err
@@ -420,12 +431,66 @@ func checkArchive(p *Proxy, r *http.Request, m []string, _ []byte) ([]byte, erro
 	if r.URL.Query().Get("path") != "/vol" {
 		return nil, errors.New("files may only be copied to /vol")
 	}
-	for _, mt := range c.Mounts {
-		if mt.Name != DNSVolume {
-			return nil, errors.New("the helper may only mount the resolver volume")
+	if len(c.Mounts) != 1 || c.Mounts[0].Name != DNSVolume {
+		return nil, errors.New("the helper may only mount the resolver volume")
+	}
+	clean, err := resolverArchive(body)
+	if err != nil {
+		return nil, err
+	}
+	r.URL.RawQuery = url.Values{"path": {"/vol"}}.Encode()
+	r.Header.Del("Content-Encoding")
+	r.Header.Set("Content-Type", "application/x-tar")
+	return clean, nil
+}
+
+const (
+	resolverFile    = "resolv.conf"
+	maxResolverFile = 4096
+)
+
+// resolverArchive accepts a tar archive that holds exactly one regular file, resolv.conf, made of
+// nameserver lines, and returns a fresh archive with just that.
+func resolverArchive(body []byte) ([]byte, error) {
+	tr := tar.NewReader(bytes.NewReader(body))
+	h, err := tr.Next()
+	if err != nil {
+		return nil, errors.New("the archive could not be read")
+	}
+	if h.Typeflag != tar.TypeReg || h.Name != resolverFile {
+		return nil, errors.New("only a regular file named " + resolverFile + " may be copied")
+	}
+	if h.Size > maxResolverFile {
+		return nil, errors.New("the resolver configuration is too large")
+	}
+	content, err := io.ReadAll(tr)
+	if err != nil {
+		return nil, errors.New("the archive could not be read")
+	}
+	if _, err := tr.Next(); !errors.Is(err, io.EOF) {
+		return nil, errors.New("only one file may be copied")
+	}
+	for _, line := range strings.Split(strings.TrimSpace(string(content)), "\n") {
+		f := strings.Fields(line)
+		if len(f) != 2 || f[0] != "nameserver" {
+			return nil, errors.New("the resolver configuration may only hold nameserver lines")
+		}
+		if _, err := netip.ParseAddr(f[1]); err != nil {
+			return nil, errors.New("the resolver configuration names a bad address")
 		}
 	}
-	return nil, nil
+	var out bytes.Buffer
+	tw := tar.NewWriter(&out)
+	if err := tw.WriteHeader(&tar.Header{Name: resolverFile, Mode: 0o644, Size: int64(len(content)), Typeflag: tar.TypeReg}); err != nil {
+		return nil, err
+	}
+	if _, err := tw.Write(content); err != nil {
+		return nil, err
+	}
+	if err := tw.Close(); err != nil {
+		return nil, err
+	}
+	return out.Bytes(), nil
 }
 
 func checkUpdate(p *Proxy, r *http.Request, m []string, body []byte) ([]byte, error) {
@@ -445,9 +510,16 @@ func checkUpdate(p *Proxy, r *http.Request, m []string, body []byte) ([]byte, er
 	return json.Marshal(b)
 }
 
-func isRoot(user string) bool {
-	u, _, _ := strings.Cut(user, ":")
-	return u == "root" || u == "0"
+// nonRoot says whether a user setting is certain not to be root: a number above zero, with a group
+// above zero if one is given. Names are refused because the image decides what they mean, and zero is
+// refused however it is written ("00" is root to Docker).
+func nonRoot(user string) bool {
+	u, g, hasGroup := strings.Cut(user, ":")
+	positive := func(s string) bool {
+		n, err := strconv.ParseUint(s, 10, 31)
+		return err == nil && n > 0
+	}
+	return positive(u) && (!hasGroup || positive(g))
 }
 
 func checkExecCreate(p *Proxy, r *http.Request, m []string, body []byte) ([]byte, error) {
@@ -461,8 +533,8 @@ func checkExecCreate(p *Proxy, r *http.Request, m []string, body []byte) ([]byte
 	if b.Privileged {
 		return nil, errors.New("privileged exec not allowed")
 	}
-	if isRoot(b.User) {
-		return nil, errors.New("exec as root not allowed")
+	if b.User != "" && !nonRoot(b.User) { // empty: the sandbox's own user, checked when it was made
+		return nil, errors.New("exec as root not allowed: the user must be a number above zero")
 	}
 	return json.Marshal(b)
 }
@@ -499,6 +571,12 @@ func checkContainerCreate(p *Proxy, r *http.Request, _ []string, body []byte) ([
 	var errs []string
 	add := func(s string) { errs = append(errs, s) }
 
+	for _, k := range unexpectedHostConfig(body) {
+		add("host setting " + k + " is not allowed")
+	}
+	if len(b.Volumes) > 0 {
+		add("anonymous volumes are forbidden")
+	}
 	if hc.Privileged {
 		add("privileged is forbidden")
 	}
@@ -560,9 +638,13 @@ func checkContainerCreate(p *Proxy, r *http.Request, _ []string, body []byte) ([
 		add(fmt.Sprintf("network %q is not the sandbox network", nm))
 	}
 	if b.NetworkingConfig != nil {
-		for n := range b.NetworkingConfig.EndpointsConfig {
+		for n, ep := range b.NetworkingConfig.EndpointsConfig {
 			if n != p.cfg.Network {
 				add(fmt.Sprintf("network %q is not the sandbox network", n))
+			}
+			// a chosen address could be the resolver's, which the firewall trusts
+			if ep != nil && (ep.IPAMConfig != nil || len(ep.Links) > 0 || len(ep.DriverOpts) > 0 || ep.MacAddress != "") {
+				add("endpoint settings are forbidden")
 			}
 		}
 	}
@@ -588,8 +670,8 @@ func checkContainerCreate(p *Proxy, r *http.Request, _ []string, body []byte) ([
 		if !hc.ReadonlyRootfs {
 			add("the root filesystem must be read-only")
 		}
-		if b.User == "" || isRoot(b.User) {
-			add("sandboxes must run as a non-root user")
+		if !nonRoot(b.User) {
+			add("sandboxes must run as a non-root user, given as a number")
 		}
 		if hc.Memory <= 0 || hc.NanoCPUs <= 0 || hc.PidsLimit == nil || *hc.PidsLimit <= 0 {
 			add("memory, CPU and process limits are required")
@@ -605,8 +687,8 @@ func checkContainerCreate(p *Proxy, r *http.Request, _ []string, body []byte) ([
 	for _, mt := range hc.Mounts {
 		switch mt.Type {
 		case mount.TypeVolume:
-			if !volumeName.MatchString(mt.Source) {
-				add(fmt.Sprintf("volume %q is not a Syntaxis volume", mt.Source))
+			if !helper && !workspaceName.MatchString(mt.Source) {
+				add(fmt.Sprintf("volume %q is not a workspace", mt.Source))
 			}
 			if mt.VolumeOptions != nil && (mt.VolumeOptions.DriverConfig != nil || mt.VolumeOptions.Subpath != "") {
 				add("volume driver options and subpaths are forbidden")
@@ -636,7 +718,79 @@ func checkContainerCreate(p *Proxy, r *http.Request, _ []string, body []byte) ([
 	if len(errs) > 0 {
 		return nil, errors.New(strings.Join(errs, "; "))
 	}
+	b.HostConfig = cleanHostConfig(hc)
 	return json.Marshal(b)
+}
+
+// allowedHostConfig are the host settings a container may be asked for; checkContainerCreate checks the
+// value of each. Everything else (the log driver, which can send to any address from the host, the
+// masked kernel paths, runtime annotations and whatever Docker adds later) must be unset.
+var allowedHostConfig = map[string]bool{
+	"Binds": true, "VolumesFrom": true, "Links": true, "Privileged": true, "CapAdd": true, "CapDrop": true, "SecurityOpt": true,
+	"ReadonlyRootfs": true, "Runtime": true, "NetworkMode": true, "PidMode": true, "IpcMode": true, "UTSMode": true, "UsernsMode": true,
+	"CgroupnsMode": true, "Cgroup": true, "CgroupParent": true, "PortBindings": true, "PublishAllPorts": true, "Sysctls": true,
+	"ExtraHosts": true, "GroupAdd": true, "OomKillDisable": true, "Devices": true, "DeviceRequests": true, "DeviceCgroupRules": true,
+	"Mounts": true, "Tmpfs": true, "Dns": true, "Init": true, "ShmSize": true, "Memory": true, "MemorySwap": true, "NanoCpus": true, "PidsLimit": true,
+	// what the docker command line always sends; dropped by cleanHostConfig
+	"ConsoleSize": true, "MemorySwappiness": true, "RestartPolicy": true,
+}
+
+// unexpectedHostConfig names the host settings in a create request that are set and not allowed.
+func unexpectedHostConfig(body []byte) []string {
+	var raw struct{ HostConfig map[string]any }
+	if json.Unmarshal(body, &raw) != nil {
+		return []string{"(unreadable)"}
+	}
+	allowed := map[string]bool{}
+	for k := range allowedHostConfig { // Docker reads names in any letter case, so compare them that way
+		allowed[strings.ToLower(k)] = true
+	}
+	var out []string
+	for k, v := range raw.HostConfig {
+		if !allowed[strings.ToLower(k)] && !unset(v) {
+			out = append(out, k)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// unset says whether a JSON value holds nothing.
+func unset(v any) bool {
+	switch x := v.(type) {
+	case nil:
+		return true
+	case bool:
+		return !x
+	case float64:
+		return x == 0
+	case string:
+		return x == ""
+	case []any:
+		for _, e := range x {
+			if !unset(e) {
+				return false
+			}
+		}
+		return true
+	case map[string]any:
+		for _, e := range x {
+			if !unset(e) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// cleanHostConfig copies only the settings a sandbox uses, so a field nobody checked is never sent on.
+func cleanHostConfig(hc *container.HostConfig) *container.HostConfig {
+	return &container.HostConfig{
+		Runtime: hc.Runtime, ReadonlyRootfs: hc.ReadonlyRootfs, CapDrop: hc.CapDrop, GroupAdd: hc.GroupAdd, SecurityOpt: hc.SecurityOpt,
+		Tmpfs: hc.Tmpfs, Mounts: hc.Mounts, DNS: hc.DNS, Init: hc.Init, ShmSize: hc.ShmSize, NetworkMode: hc.NetworkMode, IpcMode: hc.IpcMode,
+		Resources: container.Resources{Devices: hc.Devices, Memory: hc.Memory, MemorySwap: hc.MemorySwap, NanoCPUs: hc.NanoCPUs, PidsLimit: hc.PidsLimit},
+	}
 }
 
 const gradeDocker = "docker"

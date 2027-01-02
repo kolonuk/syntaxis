@@ -3,6 +3,7 @@
 package dockerproxy
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -207,6 +208,11 @@ func TestSandboxCreateReachesTheRealDaemonAndRuns(t *testing.T) {
 	if code, b := f.do("POST", "/containers/"+created.Id+"/exec", map[string]any{"Cmd": []string{"id"}, "User": "root"}); code != 403 {
 		t.Errorf("root exec allowed: %d %s", code, b)
 	}
+	for _, u := range []string{"00", "0:10001", "10001:0", "+0", "dev"} {
+		if code, b := f.do("POST", "/containers/"+created.Id+"/exec", map[string]any{"Cmd": []string{"id"}, "User": u}); code != 403 {
+			t.Errorf("exec as %q allowed: %d %s", u, code, b)
+		}
+	}
 	if code, _ := f.do("POST", "/containers/"+created.Id+"/exec", map[string]any{"Cmd": []string{"id"}, "Privileged": true}); code != 403 {
 		t.Errorf("privileged exec allowed: %d", code)
 	}
@@ -245,6 +251,23 @@ func TestDangerousContainerCreatesAreRefused(t *testing.T) {
 		"unlabelled": func(b map[string]any) { b["Labels"] = map[string]string{"io.syntaxis.test": "x"} },
 		"other network join": func(b map[string]any) {
 			b["NetworkingConfig"] = map[string]any{"EndpointsConfig": map[string]any{"bridge": map[string]any{}}}
+		},
+		// zero in any spelling is root to Docker, and a name means whatever the image says
+		"root as 00":      func(b map[string]any) { b["User"] = "00" },
+		"root as 0:0":     func(b map[string]any) { b["User"] = "0000:10001" },
+		"root group":      func(b map[string]any) { b["User"] = "10001:0" },
+		"user by name":    func(b map[string]any) { b["User"] = "dev" },
+		"resolver volume": func(b map[string]any) { mounts(b)[0]["Source"] = DNSVolume },
+		"log driver": func(b map[string]any) {
+			hc(b)["LogConfig"] = map[string]any{"Type": "syslog", "Config": map[string]string{"syslog-address": "tcp://192.0.2.1:514"}}
+		},
+		"runtime annotation": func(b map[string]any) { hc(b)["Annotations"] = map[string]string{"dev.gvisor.flag.network": "host"} },
+		"masked paths":       func(b map[string]any) { hc(b)["MaskedPaths"] = []string{"/proc/none"} },
+		"lower-case setting": func(b map[string]any) { hc(b)["annotations"] = map[string]string{"a": "b"} },
+		"volume driver":      func(b map[string]any) { hc(b)["VolumeDriver"] = "other" },
+		"anonymous volume":   func(b map[string]any) { b["Volumes"] = map[string]any{"/x": map[string]any{}} },
+		"chosen address": func(b map[string]any) {
+			b["NetworkingConfig"] = map[string]any{"EndpointsConfig": map[string]any{hc(b)["NetworkMode"].(string): map[string]any{"IPAMConfig": map[string]any{"IPv4Address": "172.30.0.2"}}}}
 		},
 		"volume subpath": func(b map[string]any) { mounts(b)[0]["VolumeOptions"] = map[string]any{"Subpath": "../../"} },
 	}
@@ -320,9 +343,8 @@ func TestContainerOperationsOnlyOnSyntaxisContainers(t *testing.T) {
 	f.refused("starting an exec in a foreign container", "POST", "/exec/"+ex.Id+"/start", map[string]any{"Detach": true})
 
 	// the resolver file may be written through the helper (what the manager does), and nothing else
-	if code, _ := f.do("PUT", "/containers/"+helper+"/archive?path=/vol", nil); code == http.StatusForbidden {
-		t.Errorf("writing the resolver file through the helper was refused")
-	}
+	// (see TestOnlyAPlainResolverFileIsCopied)
+	f.refused("an empty archive", "PUT", "/containers/"+helper+"/archive?path=/vol", nil)
 
 	// a container that does not exist is "not found", as the daemon says, not "refused": a session
 	// restored from a backup remembers a sandbox of another machine and must be able to make a new one
@@ -560,4 +582,104 @@ func kvmGID(t *testing.T) string {
 		testenv.NotTested(t, "cannot read the group of /dev/kvm")
 	}
 	return strconv.FormatUint(uint64(st.Gid), 10)
+}
+
+func tarOf(t *testing.T, hs ...tar.Header) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	tw := tar.NewWriter(&b)
+	for _, h := range hs {
+		content := h.PAXRecords["SYX.content"]
+		h.PAXRecords = nil
+		h.Size = int64(len(content))
+		h.Mode = 0o644
+		if err := tw.WriteHeader(&h); err != nil {
+			t.Fatal(err)
+		}
+		_, _ = tw.Write([]byte(content))
+	}
+	_ = tw.Close()
+	return b.Bytes()
+}
+
+func reg(name, content string) tar.Header {
+	return tar.Header{Name: name, Typeflag: tar.TypeReg, PAXRecords: map[string]string{"SYX.content": content}}
+}
+
+// The resolver file is mounted from the host's side of the volume, so a symbolic link there would be
+// followed on the host and give a sandbox any host file. Only a plain resolver file may be written.
+func TestResolverArchiveRefusesEverythingElse(t *testing.T) {
+	good := reg("resolv.conf", "nameserver 172.30.0.2\n")
+	for name, body := range map[string][]byte{
+		"symbolic link":     tarOf(t, tar.Header{Name: "resolv.conf", Typeflag: tar.TypeSymlink, Linkname: "/etc/shadow"}),
+		"hard link":         tarOf(t, tar.Header{Name: "resolv.conf", Typeflag: tar.TypeLink, Linkname: "/etc/shadow"}),
+		"directory":         tarOf(t, tar.Header{Name: "resolv.conf/", Typeflag: tar.TypeDir}),
+		"other name":        tarOf(t, reg("other", "nameserver 1.1.1.1\n")),
+		"climbing name":     tarOf(t, reg("../resolv.conf", "nameserver 1.1.1.1\n")),
+		"link after a file": tarOf(t, good, tar.Header{Name: "resolv.conf", Typeflag: tar.TypeSymlink, Linkname: "/etc/shadow"}),
+		"other content":     tarOf(t, reg("resolv.conf", "root:x:0:0\n")),
+		"bad address":       tarOf(t, reg("resolv.conf", "nameserver example\n")),
+		"empty file":        tarOf(t, reg("resolv.conf", "")),
+		"too large":         tarOf(t, reg("resolv.conf", strings.Repeat("nameserver 1.1.1.1\n", 400))),
+		"not an archive":    []byte("hello"),
+		"nothing":           nil,
+	} {
+		if out, err := resolverArchive(body); err == nil {
+			t.Errorf("%s was accepted: %q", name, out)
+		}
+	}
+	out, err := resolverArchive(tarOf(t, good))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := tar.NewReader(bytes.NewReader(out))
+	h, err := tr.Next()
+	if err != nil || h.Typeflag != tar.TypeReg || h.Name != "resolv.conf" {
+		t.Fatalf("%+v %v", h, err)
+	}
+	if b, _ := io.ReadAll(tr); string(b) != "nameserver 172.30.0.2\n" {
+		t.Fatalf("content %q", b)
+	}
+}
+
+func TestNonRoot(t *testing.T) {
+	for u, want := range map[string]bool{"10001:10001": true, "1": true, "": false, "0": false, "00": false, "+0": false, "-1": false, "0x0": false,
+		"root": false, "dev": false, "10001:0": false, "10001:root": false, "10001:": false, "4294967296": false, " 0": false} {
+		if got := nonRoot(u); got != want {
+			t.Errorf("nonRoot(%q) = %v", u, got)
+		}
+	}
+}
+
+// The same through the proxy and the real daemon: the link is refused and the volume keeps its file.
+func TestOnlyAPlainResolverFileIsCopied(t *testing.T) {
+	f := newFx(t)
+	testenv.KeepDNSVolume(t, image)
+	helper := f.container(map[string]string{"io.syntaxis.helper": "true"}, "-v", DNSVolume+":/vol", image, "true")
+	put := func(body []byte) int {
+		req, _ := http.NewRequest("PUT", f.srv.URL+"/containers/"+helper+"/archive?path=/vol", bytes.NewReader(body))
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode
+	}
+	// what the volume holds now is written again, so a Syntaxis on this host keeps its resolver
+	look := func(script string) string {
+		return docker(t, "run", "--rm", "--user", "0", "--network", "none", "-v", DNSVolume+":/d:ro", image, "sh", "-c", script)
+	}
+	now := look("cat /d/resolv.conf 2>/dev/null || true")
+	if now == "" {
+		now = "nameserver 192.0.2.53"
+	}
+	if code := put(tarOf(t, reg("resolv.conf", now+"\n"))); code != 200 {
+		t.Fatalf("a plain resolver file was refused: %d", code)
+	}
+	if code := put(tarOf(t, tar.Header{Name: "resolv.conf", Typeflag: tar.TypeSymlink, Linkname: "/etc/hostname"})); code != 403 {
+		t.Fatalf("a symbolic link was accepted: %d", code)
+	}
+	if got := look("test ! -L /d/resolv.conf && cat /d/resolv.conf"); got != now {
+		t.Fatalf("the resolver file is now %q, want %q", got, now)
+	}
 }
