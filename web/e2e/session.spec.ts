@@ -35,8 +35,21 @@ test.describe("session screen", () => {
     });
   });
 
+  // Starting or removing a sandbox changes the machine's network interfaces, and the browser drops
+  // whatever page it is loading at that moment. That one error is tried again; any other is a failure.
+  async function steady(load: () => Promise<unknown>) {
+    for (let left = 4; ; left--) {
+      try {
+        await load();
+        return;
+      } catch (e) {
+        if (left === 0 || !String(e).includes("ERR_NETWORK_CHANGED")) throw e;
+      }
+    }
+  }
+
   async function startSession(page: Page) {
-    await page.goto(BASE_URL + "/");
+    await steady(() => page.goto(BASE_URL + "/"));
     await page
       .getByRole("button", { name: /new session/i })
       .first()
@@ -161,7 +174,7 @@ test.describe("session screen", () => {
         }
 
         // a reload shows the same conversation, and the page did not jump about
-        await page.reload();
+        await steady(() => page.reload());
         await expect(page.getByText(/Done\. I listed the workspace/)).toBeVisible({
           timeout: 30_000,
         });

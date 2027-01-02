@@ -67,6 +67,11 @@ func Network(t testing.TB, hostport string) {
 		NotTested(t, hostport+" is not reachable from here: "+err.Error())
 	}
 	_ = c.Close()
+	// now and then a CI machine's resolver gives a public name a local address; the code under test
+	// rightly refuses to connect there, so nothing can be learned from it
+	if a, ok := c.RemoteAddr().(*net.TCPAddr); ok && (a.IP.IsLoopback() || a.IP.IsPrivate() || a.IP.IsUnspecified()) {
+		NotTested(t, hostport+" resolves to a local address here ("+a.IP.String()+")")
+	}
 }
 
 // Env returns a credential the test needs from the environment, or skips saying which one is missing.
